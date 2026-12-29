@@ -144,9 +144,7 @@ EOC
     mkdir -p "$app/sce_sys" "$app/sce_module"
     "$tool" self --sign --in "$out/eboot.elf" --out "$app/eboot.bin" --magic 0x1D3D154F
     cp /v12/param.json "$app/sce_sys/param.json"
-    cp "$root/ps5/app/sce_sys/icon0.png" "$app/sce_sys/"
-    [ -f "$root/ps5/app/sce_sys/pic0.dds" ] && cp "$root/ps5/app/sce_sys/pic0.dds" "$app/sce_sys/" || true
-    [ -f "$root/ps5/app/sce_sys/pic1.dds" ] && cp "$root/ps5/app/sce_sys/pic1.dds" "$app/sce_sys/" || true
+    cp /v12/icon0.png "$app/sce_sys/icon0.png"
     cp "$vk/runtime/libc.prx" "$app/sce_module/libc.prx"
     chmod 755 "$app/eboot.bin" "$app/sce_module/libc.prx"
 

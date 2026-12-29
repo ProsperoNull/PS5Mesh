@@ -142,6 +142,7 @@ PS5Mesh/
 ├── title/
 │   ├── main.cpp                                          # Headless PS5 RPC v12.0.0 worker + 16 KiB dmem walker
 │   ├── param.json                                        # Isolated title metadata (PPSA99590)
+│   ├── icon0.png                                         # Custom 512x512 PS5Mesh home-screen icon
 │   └── build_ps5mesh.sh                                  # Reproducible container build script
 ├── bench/
 │   ├── ps5mesh-swap-bench/                               # Standalone Rust 100-swap verification harness
@@ -223,6 +224,8 @@ This produces:
      "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/sce_module/libc.prx" --quote "SITE CHMOD 755 /data/homebrew/PPSA99590/sce_module/libc.prx"
    curl --ftp-create-dirs -T title/build/title/PPSA99590/sce_sys/param.json \
      "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/sce_sys/param.json"
+   curl --ftp-create-dirs -T title/build/title/PPSA99590/sce_sys/icon0.png \
+     "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/sce_sys/icon0.png"
    ```
 2. **Set the listen address** in `/data/PS5LM/rpc-v12.txt` (one line, e.g. `192.168.1.50:30054`, or omit to bind `0.0.0.0:30054`):
    ```bash
