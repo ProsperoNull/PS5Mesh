@@ -6,6 +6,18 @@
   <img src="assets/dmem-before-after.svg" alt="PS5 Physical Direct-Memory Pool Before vs. After Unload" width="100%">
 </p>
 
+## What Is This? (In Plain English)
+
+A PlayStation 5 has **16 GB of very fast GPU memory (`448 GB/s`)** — roughly the same memory bandwidth as a desktop RTX 5060 Ti. Using `llama.cpp`, a jailbroken PS5 can act as an extra GPU over your home network, teaming up with desktop GPUs to run large local AI models that won't fit on a single PC card.
+
+**The problem:** Previously, unloading an AI model on the PS5's open-source Vulkan driver stranded **1 GB to 5+ GB of memory**. The memory was technically free, but tiny long-lived driver buffers and thread stacks had landed right in the middle of it — like leaving a few cars parked across the middle of an empty lot so no big truck can pull in. Switching models meant **closing and relaunching the PS5 app every time**.
+
+**What `PS5Mesh` fixes:** We found all four places leaving those small objects in the middle of memory and packed them cleanly against the far ceiling instead. That leaves **`12.16 GB` (`99.76%` of the pool)** as one unbroken block after every unload:
+- **100 back-to-back AI model swaps** on a single PS5 (FW `14.23`) with **zero app restarts** and **`0.00 MiB` of memory drift**.
+- **Seamless 30B multi-GPU hot-swapping** right on the same live PS5 session (`8.91 GB` streamed to the PS5 alongside an RTX 5060 Ti and RTX 2070 at **`16.09 tokens/sec`**), then cleanly unloaded back to `99.13%` free.
+
+Everything below gives the low-level hardware breakdown, upstream C/C++ patches, raw benchmarks, and step-by-step instructions to run it on your own console.
+
 ---
 
 ## Summary of Results
@@ -142,6 +154,8 @@ PS5Mesh/
 ---
 
 ## Installing & Running on Your Own PS5
+
+**How it works in one sentence:** You build a lightweight headless PS5 app (`PPSA99590`), copy it to your jailbroken PS5 over FTP, launch it, and point `llama.cpp` on your PC at the PS5's local IP address so your PC can offload AI layers straight onto the PS5's GPU.
 
 Everything here runs in an **isolated title slot (`PPSA99590`)** so it will not overwrite or conflict with existing `PS5LM` (`PPSA99575`), `PS5LM Plus` (`PPSA99581`), or `PS5SD` (`PPSA99576`) installations.
 
