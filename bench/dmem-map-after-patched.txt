@@ -1,4 +1,4 @@
-# Raw PlayStation 5 (FW 14.23, Fat Console) OrbisOS Direct-Memory Map — PATCHED
+# Raw PlayStation 5 (FW 14.23, Fat Console) OrbisOS Direct-Memory Map (PATCHED)
 # Captured verbatim at swap #100 (after_client_100) of 100 consecutive full-GPU model swaps
 # (Qwen2.5-0.5B-Instruct-Q4_K_M <-> SmolLM2-135M-Instruct-Q8_0, -c 32768 -ctk f16 -ctv f16 -fa on)
 # with ZERO console application restarts (0 LoadExec calls).

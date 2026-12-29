@@ -1,4 +1,4 @@
-# Raw PlayStation 5 (FW 14.23, Fat Console) OrbisOS Direct-Memory Map — UNPATCHED
+# Raw PlayStation 5 (FW 14.23, Fat Console) OrbisOS Direct-Memory Map (UNPATCHED)
 # Captured via sceKernelAvailableDirectMemorySize() recursive 16 KiB binary-partition walker.
 # Workload: 1x Qwen2.5-0.5B-Instruct-Q4_K_M (-c 32768 -ctk f16 -ctv f16 -fa on, 100% PS5 RADV RPC0)
 #

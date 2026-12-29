@@ -1,4 +1,4 @@
-# PS5Mesh — Zero-Restart PlayStation 5 Direct-Memory Reclamation & RPC v12 Compute
+# PS5Mesh: Zero-Restart PlayStation 5 Direct-Memory Reclamation & RPC v12 Compute
 
 **Fixing the ~4–5 GiB post-unload VRAM trap in PlayStation 5 RADV Vulkan compute (`PS5_Mesa`, `PS5_PayloadSDK`, and `llama.cpp` `ggml-rpc`), enabling infinite zero-restart model swaps and native FW 14.23 RPC v12 + DFlash-2 multi-GPU inference.**
 
@@ -8,9 +8,9 @@
 
 ## What Is This? (In Plain English)
 
-A PlayStation 5 has **16 GB of very fast GPU memory (`448 GB/s`)** — roughly the same memory bandwidth as a desktop RTX 5060 Ti. Using `llama.cpp`, a jailbroken PS5 can act as an extra GPU over your home network, teaming up with desktop GPUs to run large local AI models that won't fit on a single PC card.
+A PlayStation 5 has **16 GB of very fast GPU memory (`448 GB/s`)**, roughly the same memory bandwidth as a desktop RTX 5060 Ti. Using `llama.cpp`, a jailbroken PS5 can act as an extra GPU over your home network, teaming up with desktop GPUs to run large local AI models that won't fit on a single PC card.
 
-**The problem:** Previously, unloading an AI model on the PS5's open-source Vulkan driver stranded **1 GB to 5+ GB of memory**. The memory was technically free, but tiny long-lived driver buffers and thread stacks had landed right in the middle of it — like leaving a few cars parked across the middle of an empty lot so no big truck can pull in. Switching models meant **closing and relaunching the PS5 app every time**.
+**The problem:** Previously, unloading an AI model on the PS5's open-source Vulkan driver stranded **1 GB to 5+ GB of memory**. The memory was technically free, but tiny long-lived driver buffers and thread stacks had landed right in the middle of it (like leaving a few cars parked across the middle of an empty lot so no big truck can pull in). Switching models meant **closing and relaunching the PS5 app every time**.
 
 **What `PS5Mesh` fixes:** We found all four places leaving those small objects in the middle of memory and packed them cleanly against the far ceiling instead. That leaves **`12.16 GB` (`99.76%` of the pool)** as one unbroken block after every unload:
 - **100 back-to-back AI model swaps** on a single PS5 (FW `14.23`) with **zero app restarts** and **`0.00 MiB` of memory drift**.
@@ -55,7 +55,7 @@ Running our recursive `sceKernelAvailableDirectMemorySize()` walker immediately 
 
 Full verbatim dumps: [bench/dmem-map-before-unpatched.txt](bench/dmem-map-before-unpatched.txt) vs. [bench/dmem-map-after-patched.txt](bench/dmem-map-after-patched.txt).
 
-On a larger model (`gemma-4-26B` 3.75 GiB shard, or a 27B 5+ GiB model), those exact same tiny shader BOs and 2 MiB thread stacks allocate bottom-up immediately *above* the model's weights and KV cache — bisecting the 12.19 GiB physical pool at the `4–5.3 GiB` mark so that freeing the model leaves a giant lower hole that `radv_ps5_memory_available_bytes()` cannot report and large contiguous allocations cannot span.
+On a larger model (`gemma-4-26B` 3.75 GiB shard, or a 27B 5+ GiB model), those exact same tiny shader BOs and 2 MiB thread stacks allocate bottom-up immediately *above* the model's weights and KV cache, bisecting the 12.19 GiB physical pool at the `4–5.3 GiB` mark so that freeing the model leaves a giant lower hole that `radv_ps5_memory_available_bytes()` cannot report and large contiguous allocations cannot span.
 
 <p align="center">
   <img src="assets/architecture-4-layer-fix.svg" alt="PS5Mesh Four-Layer Fix Stack" width="100%">
@@ -63,18 +63,18 @@ On a larger model (`gemma-4-26B` 3.75 GiB shard, or a 27B 5+ GiB model), those e
 
 ### The Four Independent Fixes
 
-1. **`PS5_Mesa` — Top-down physical placement for small & `window32` BOs + zombie reaping** ([patches/01-ps5-mesa-direct-memory-reclamation.patch](patches/01-ps5-mesa-direct-memory-reclamation.patch))
+1. **`PS5_Mesa`: Top-down physical placement for small & `window32` BOs + zombie reaping** ([patches/01-ps5-mesa-direct-memory-reclamation.patch](patches/01-ps5-mesa-direct-memory-reclamation.patch))
    - `radv_ps5_platform.c`: Added `radv_ps5_find_top_hole()` / `radv_ps5_alloc_direct()` so all `window32` BOs (RADV shader binaries, descriptors, rings) and BOs `< 16 MiB` allocate **top-down from the physical ceiling (`12,480 MiB`)** while large weight/KV allocations continue bottom-up from `0`. Because `window32` GPU VAs (`0x200000000..0x300000000`) are virtual-mapped independently of physical offsets, top-down physical placement is completely safe for `window32`.
    - `radv_ps5_bo.c` & `radv_ps5_winsys.c`: Reap completed GPU-in-flight BO zombies (`radv_ps5_zombies_reap_queue`) on `heap_usage()` and `buffer_create()`, plus drain/wait on `ws->queue` and retry once on direct-memory allocation failure (`radv_ps5_zombies_drain_all`).
-2. **`PS5_Mesa` — Fix `2× allocated_vram` double-count & sum free holes** ([patches/01-ps5-mesa-direct-memory-reclamation.patch](patches/01-ps5-mesa-direct-memory-reclamation.patch))
+2. **`PS5_Mesa`: Fix `2× allocated_vram` double-count & sum free holes** ([patches/01-ps5-mesa-direct-memory-reclamation.patch](patches/01-ps5-mesa-direct-memory-reclamation.patch))
    - `radv_physical_device.c`: `radv_query_heap_info()` previously assigned `driver` to *both* `allocated_vram` and `allocated_vram_vis`, which downstream budget math summed to `2 * driver`. Setting `allocated_vram = 0; allocated_vram_vis = driver;` fixes the 2× over-reporting.
    - `radv_ps5_platform.c`: Bounded recursive summation in `radv_ps5_memory_available_bytes()` reports true total available direct memory across holes rather than only the single largest hole.
-3. **`PS5_PayloadSDK` — Top-down placement for cached thread stacks, heap fallback, shm & exec** ([patches/02-ps5-payload-sdk-top-down-direct-memory.patch](patches/02-ps5-payload-sdk-top-down-direct-memory.patch))
+3. **`PS5_PayloadSDK`: Top-down placement for cached thread stacks, heap fallback, shm & exec** ([patches/02-ps5-payload-sdk-top-down-direct-memory.patch](patches/02-ps5-payload-sdk-top-down-direct-memory.patch))
    - Even after fixing 100% of RADV BOs, a lone **`6.00 MiB` mid-pool pin** remained at `[1064.25 .. 1070.25 MiB]`: `platform/src/threads.c` allocates `2 MiB` stacks from direct memory when `ggml-vulkan` spawns parallel shader-compile threads and permanently retains up to `STACK_CACHE = 32` freed stacks.
    - Added a shared alignment-aware `ps5p_alloc_direct_top_down()` helper in `platform/src/placement.{h,c}` and switched `threads.c`, `heap.c` (direct-memory fallback when flexible memory hits its 64 MiB reserve), `shm.c`, and `exec.c` onto it. Passes all **199 / 199** upstream `ps5-platform` host unit tests cleanly under `-Wall -Wextra -Werror`.
-4. **`llama.cpp` `ggml-rpc` — Backend session recycle + PS5 TCP window tuning** ([patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch](patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch), [patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch](patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch))
+4. **`llama.cpp` `ggml-rpc`: Backend session recycle + PS5 TCP window tuning** ([patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch](patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch), [patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch](patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch))
    - `ggml-rpc.cpp`: When a client session that allocated buffers or ran compute disconnects, recycle `ggml_backend_t` (`ggml_backend_free` + `ggml_backend_dev_init`), releasing retained `ggml-vulkan` `prealloc_x`/`y`/`split_k`/staging/descriptor/command pools while preserving `vk_instance`'s warm compiled shader cache (cutting steady-state `radv_drv` in half from `3.05 MiB` → `1.53 MiB` and `holes` from `55` → `16`).
-   - `transport.cpp`: Requests `512 KiB` `SO_RCVBUF`/`SO_SNDBUF` on PS5 sockets (verified via `ss -ti` `snd_wnd: 524288` on FW 14.23 — confirming the kernel honors 512 KiB rather than capping at 64 KiB) with `TCP_NODELAY`. Paired with host-side `tcp_bbr` + `fq`, weight streaming over Wi-Fi reached **`346–441 Mbps` sustained (`479 Mbps` peak)** with **`0` retransmits** over `8.91 GB`.
+   - `transport.cpp`: Requests `512 KiB` `SO_RCVBUF`/`SO_SNDBUF` on PS5 sockets (verified via `ss -ti` `snd_wnd: 524288` on FW 14.23, confirming the kernel honors 512 KiB rather than capping at 64 KiB) with `TCP_NODELAY`. Paired with host-side `tcp_bbr` + `fq`, weight streaming over Wi-Fi reached **`346–441 Mbps` sustained (`479 Mbps` peak)** with **`0` retransmits** over `8.91 GB`.
 
 ---
 
@@ -89,7 +89,7 @@ Executed on a single fat PlayStation 5 (FW 14.23) running our headless RPC v12.0
 </p>
 
 ```text
-Swaps verified : 100/100 (100% pass, ZERO console restarts — 103 total sessions on process)
+Swaps verified : 100/100 (100% pass, ZERO console restarts, 103 total sessions on process)
 Telemetry rows : 100/100 fresh per-swap kernel direct-memory snapshots
 Total duration : 711.1s (7.11s/swap avg | ~9.5s Qwen2.5 @ ~30 t/s | ~4.1s SmolLM2 @ ~62 t/s)
 Largest hole   : first=12450.6 MiB | last=12450.6 MiB | min=12450.6 MiB | max=12450.6 MiB | drift=+0.00 MiB
@@ -100,8 +100,8 @@ Full 100-row dataset: [bench/100-swap-results.csv](bench/100-swap-results.csv).
 
 ### 2. 30B Multi-GPU + `DFlash-2` Hot-Swap (Same Live PS5 Process, Zero Restarts)
 
-Immediately after swap #103 — **without restarting the PS5 title** — we loaded **`Muse-Glimmer-1.5-30B-Q4_K_P` (`18 GiB`)** + **`dflash-Muse-Glimmer-1.5-30B-Q4_0` (`1.5 GiB`, `block_size=16, n_max=7`)** across three `448 GB/s` GPUs:
-- **Node A (Host):** RTX 5060 Ti 8 GB CUDA (`5,537 / 8,151 MiB` — target tail + DFlash-2 draft model)
+Immediately after swap #103, **without restarting the PS5 title**, we loaded **`Muse-Glimmer-1.5-30B-Q4_K_P` (`18 GiB`)** + **`dflash-Muse-Glimmer-1.5-30B-Q4_0` (`1.5 GiB`, `block_size=16, n_max=7`)** across three `448 GB/s` GPUs:
+- **Node A (Host):** RTX 5060 Ti 8 GB CUDA (`5,537 / 8,151 MiB`, target tail + DFlash-2 draft model)
 - **Node B (1 GbE):** RTX 2070 8 GB CUDA (`6,932 / 8,192 MiB`)
 - **Node C (Wi-Fi):** PlayStation 5 `12.19 GiB` RADV RPC v12.0.0 (**`8,908,844,111` bytes = `8.91 GB`** streamed over TCP BBR at `346–441 Mbps`, `479 Mbps` peak, `snd_wnd = 524,288`, `0` retransmits)
 
@@ -125,7 +125,7 @@ Raw logs and timings: [bench/multi-gpu-30b-swap.txt](bench/multi-gpu-30b-swap.tx
 - **MoE models over Wi-Fi RPC are RTT-bound:** Running `gemma-4-26B-A4B` (`3.75 GiB` shard on PS5) across the same 3-GPU pool executed cleanly with zero errors, but sparse per-layer routing over Wi-Fi RTT limited decode to `1.23–2.22 tok/s` (warm prefill `3.87–5.24 tok/s`). Dense models paired with multi-token verification (`DFlash-2`) amortize the network round-trip much better (`11.1–16.1 tok/s`).
 - **OrbisOS title `/data` write throttle:** Direct POSIX writes from a title to `/data` hit OrbisOS throttling (~1.2–2 MB/s after ~1.4–2 GB, and heavy latency penalties under high-frequency `fflush()`). Local RPC disk caching (`-c`) is intentionally disabled in `title/main.cpp` in favor of direct-to-VRAM BBR streaming, and `[dmem-map]` logging is buffered to a single flush per real model unload.
 - **Ceiling high-water mark for host heap:** The first time a process compiles a much larger model (e.g. stepping from 0.5B to 30B), `dlmalloc` retains some ceiling-packed direct-memory segments (`12,450.6 → 12,371.8 MiB`, `-78.8 MiB` at the ceiling). Because these stay strictly above `HOLE 0`, they do not fragment the main arena and remain bounded by the largest model run.
-- **Single-console verification so far:** All measurements above were collected on one fat PS5 running FW 14.23. Independent verification on other PS5 units and firmware versions (7.00–14.23) is welcomed — open an issue or PR with your `100-swap-results.csv`.
+- **Single-console verification so far:** All measurements above were collected on one fat PS5 running FW 14.23. Independent verification on other PS5 units and firmware versions (7.00–14.23) is welcomed. Open an issue or PR with your `100-swap-results.csv`.
 
 ---
 
@@ -134,10 +134,10 @@ Raw logs and timings: [bench/multi-gpu-30b-swap.txt](bench/multi-gpu-30b-swap.tx
 ```text
 PS5Mesh/
 ├── patches/
-│   ├── 01-ps5-mesa-direct-memory-reclamation.patch       # MIT — for mihawk-99/PS5_Mesa
-│   ├── 02-ps5-payload-sdk-top-down-direct-memory.patch   # GPL-3.0-or-later — for mihawk-99/PS5_PayloadSDK
-│   ├── 03a-llama-cpp-ggml-rpc-recycle-backend.patch      # MIT — for ggml-org/llama.cpp
-│   └── 03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch       # MIT — for ggml-org/llama.cpp
+│   ├── 01-ps5-mesa-direct-memory-reclamation.patch       # MIT (for mihawk-99/PS5_Mesa)
+│   ├── 02-ps5-payload-sdk-top-down-direct-memory.patch   # GPL-3.0-or-later (for mihawk-99/PS5_PayloadSDK)
+│   ├── 03a-llama-cpp-ggml-rpc-recycle-backend.patch      # MIT (for ggml-org/llama.cpp)
+│   └── 03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch       # MIT (for ggml-org/llama.cpp)
 ├── title/
 │   ├── main.cpp                                          # Headless PS5 RPC v12.0.0 worker + 16 KiB dmem walker
 │   ├── param.json                                        # Isolated title metadata (PPSA99590)
@@ -160,9 +160,9 @@ PS5Mesh/
 Everything here runs in an **isolated title slot (`PPSA99590`)** so it will not overwrite or conflict with existing `PS5LM` (`PPSA99575`), `PS5LM Plus` (`PPSA99581`), or `PS5SD` (`PPSA99576`) installations.
 
 ### Prerequisites
-- **PlayStation 5 on jailbreakable firmware (`7.00`–`14.23` — built and verified live on FW `14.23`)** with:
+- **PlayStation 5 on jailbreakable firmware (`7.00`–`14.23`, built and verified live on FW `14.23`)** with:
   - `ftpsrv` running on port `2121`
-  - `elfldr` running on port `9021` (optional — for hands-free remote launches)
+  - `elfldr` running on port `9021` (optional, for hands-free remote launches)
   - A homebrew launcher / mounter (e.g., ShadowMount Plus / Itemzflow)
 - **Why FW `14.23` needs this setup:** Public `PS5LM` / `PS5LM Fleet` releases target firmware `7.00–13.60` and older `llama.cpp` (`b11827`, RPC v8/v10). `PS5Mesh` builds a native **FW `14.23`** (`0x14230000`) worker linked directly against current **`llama.cpp` `b13792+` (RPC v12.0.0 + `DFlash-2`)**:
   - `eboot.bin` is linked with `--module-sdk 0x02000009 --companion-sdk 0x08050001` so it boots cleanly on FW `14.23` as well as earlier firmwares.
@@ -170,7 +170,7 @@ Everything here runs in an **isolated title slot (`PPSA99590`)** so it will not 
   - FW `14.23`'s TCP stack was verified live to honor **`512 KiB` `SO_RCVBUF`/`SO_SNDBUF`** (`ss -ti` `snd_wnd: 524288`), allowing `346–479 Mbps` direct-to-VRAM streaming over Wi-Fi with TCP BBR.
 - **Linux host** (x86_64) with `podman` or `docker`, `git`, `cargo` (for the Rust benchmark harness), and `llama.cpp` (`b13792` or newer) built with `-DGGML_RPC=ON`.
 
-### Step 1 — Clone Dependencies & Apply Patches
+### Step 1: Clone Dependencies & Apply Patches
 
 ```bash
 # 1. Clone PS5LM (brings in PS5_Vulkan, PS5_Mesa, PS5_PayloadSDK build setup) and llama.cpp
@@ -194,7 +194,7 @@ git -C /path/to/llama.cpp apply \
 
 Rebuild `libvulkan_radeon.ps5.a` inside `PS5_Vulkan` after applying Patch 1 (an incremental `ninja` rebuild of `PS5_Mesa` takes ~5 seconds once the base RADV build exists). For **FW 14.23** remote launching, make sure `SDK50_DIR` contains `ps5-payload-dev/sdk` `master` (with `0x14230000` CRT support).
 
-### Step 2 — Build the PS5 RPC v12 Title (`PPSA99590`)
+### Step 2: Build the PS5 RPC v12 Title (`PPSA99590`)
 
 ```bash
 PS5LM_DIR=/path/to/PS5LM \
@@ -205,12 +205,12 @@ SDK50_DIR=/path/to/ps5-payload-sdk \
 ```
 
 This produces:
-- `title/build/title/PPSA99590/eboot.bin` — signed FSELF headless RPC v12.0.0 worker
-- `title/build/title/PPSA99590/sce_module/libc.prx` — clean-room runtime
+- `title/build/title/PPSA99590/eboot.bin`: signed FSELF headless RPC v12.0.0 worker
+- `title/build/title/PPSA99590/sce_module/libc.prx`: clean-room runtime
 - `title/build/title/PPSA99590/sce_sys/param.json` + icons
-- `title/build/launch-PPSA99590.elf` — optional remote launcher payload for `elfldr :9021`
+- `title/build/launch-PPSA99590.elf`: optional remote launcher payload for `elfldr :9021`
 
-### Step 3 — Deploy & Launch on Your PS5
+### Step 3: Deploy & Launch on Your PS5
 
 1. **Upload the title folder via FTP (`ftpsrv :2121`)** to `/data/homebrew/PPSA99590/`:
    ```bash
@@ -228,7 +228,7 @@ This produces:
    printf '%s:30054\n' "$PS5_IP" | curl --ftp-create-dirs -T - "ftp://$PS5_IP:2121/data/PS5LM/rpc-v12.txt"
    ```
 3. **Mount & launch:**
-   - Mount `/data/homebrew/PPSA99590` with ShadowMount (or your homebrew mounter) and open **PS5Mesh RPC v12** from the PS5 home screen — **or** launch hands-free over the network via `elfldr`:
+   - Mount `/data/homebrew/PPSA99590` with ShadowMount (or your homebrew mounter) and open **PS5Mesh RPC v12** from the PS5 home screen, **or** launch hands-free over the network via `elfldr`:
      ```bash
      nc -N "$PS5_IP" 9021 < title/build/launch-PPSA99590.elf
      ```
@@ -238,7 +238,7 @@ This produces:
      ```
    - To exit cleanly without killing the app: upload an empty file to `/data/PS5LM/quit-v12`.
 
-### Step 4 — Connect `llama.cpp` From Your Desktop / Multi-GPU Host
+### Step 4: Connect `llama.cpp` From Your Desktop / Multi-GPU Host
 
 1. **Enable TCP BBR + `fq` on your Linux host** (prevents Cubic Wi-Fi receive-window stalls and pushes PS5 weight streaming to `340–479 Mbps`):
    ```bash
@@ -259,7 +259,7 @@ This produces:
    ```
    *(Tip: pass `--fit off` with an explicit `--tensor-split` so `llama.cpp` skips slow remote probe passes over Wi-Fi and places the largest weight shard on the PS5's `12.16 GiB` pool while keeping draft/compute headroom on your host CUDA GPU.)*
 
-### Step 5 — Reproduce the 100-Swap Benchmark
+### Step 5: Reproduce the 100-Swap Benchmark
 
 ```bash
 cd bench/ps5mesh-swap-bench
@@ -278,7 +278,7 @@ MODEL_B=/path/to/SmolLM2-135M-Instruct-Q8_0.gguf \
 This work builds directly on top of the PS5 Vulkan and inference ecosystem created by:
 - **Mihawk-99** (`PS5_Mesa`, `PS5_Vulkan`, `PS5_PayloadSDK`)
 - **BlackBearReloaded** (clean-room PS5 runtime foundations)
-- **cobanov** (`PS5LM` — whose `docs/CONSOLE.md` documented the `11.01 → 5.77 GiB` memory loss)
+- **cobanov** (`PS5LM`, whose `docs/CONSOLE.md` documented the `11.01 → 5.77 GiB` memory loss)
 - **john-tornblom** (`ps5-payload-dev/sdk`, `elfldr`, `ftpsrv`)
 - **ggml-org** (`llama.cpp`, `ggml-vulkan`, `ggml-rpc`, and `DFlash-2`)
 
