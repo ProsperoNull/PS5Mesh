@@ -34,7 +34,8 @@ By instrumenting the live console with a **16 KiB recursive OrbisOS direct-memor
 | **Idle RADV driver VRAM after session close** | Retained `prealloc` / staging / zombie BOs | **`1.53 MiB`** flat across all 100 swaps |
 | **Upstream `PS5_PayloadSDK` host unit test suite** | Baseline | **`199 / 199` checks pass** (`-Wall -Wextra -Werror`) |
 | **Firmware & `llama.cpp` wire compatibility** | Public `PS5LM` targets FW `7.00–13.60` (RPC v8/v10) | **Native PS5 FW `14.23`** (`0x14230000`) + **RPC v12.0.0** (`b13792+`) |
-| **30B + `DFlash-2` multi-GPU (RTX 5060 Ti + RTX 2070 + PS5)** | Incompatible with public RPC v8/v10 builds | **`16.09 tok/s`** warm (`8.91 GB` on PS5, `0` restarts) |
+| **30B + `DFlash-2` multi-GPU (RTX 5060 Ti + RTX 2070 + PS5)** | Incompatible with public RPC v8/v10 builds | **`16.09 tok/s`** warm (Wi-Fi) / **`65.56 tok/s`** pp & **`889 Mbps`** load (`1 GbE`) |
+| **26B MoE (`gemma-4-26B-A4B`) multi-GPU over direct `1 GbE`** | `1.23–2.22 tok/s` over Wi-Fi (RTT-bound) | **`35.17 tok/s`** warm (`0.119 ms` RTT, `99.72%` reclaimed on swap) |
 
 ---
 
@@ -119,11 +120,26 @@ Immediately after swap #103, **without restarting the PS5 title**, we loaded **`
 
 Raw logs and timings: [bench/multi-gpu-30b-swap.txt](bench/multi-gpu-30b-swap.txt).
 
+### 3. Direct USB 3.0 `1 GbE` vs. Wi-Fi (Breaking the MoE RTT Wall)
+
+Connecting the PS5 directly to the host PC over a dedicated USB 3.0 Gigabit Ethernet adapter (`1000Mb/s Full Duplex`, `0.118–0.119 ms` min RTT, `0` retransmits, `0.0%` `rwnd_limited`) produced two major results across back-to-back zero-restart swaps:
+
+| Workload (RTX 5060 Ti + RTX 2070 + PS5) | Wi-Fi (`~7.7 ms` RTT) | Direct USB 2.0 (`480M` cap) | Direct USB 3.0 `1 GbE` (`0.12 ms` RTT) |
+|---|---|---|---|
+| **`gemma-4-26B-A4B` (26B MoE, `3.76 GB` on PS5) warm decode** | `1.23–2.22 tok/s` | n/a | **`35.17 tok/s`** (`21.27` cold, `31.78` pp) |
+| **`Muse-Glimmer-1.5-30B + DFlash-2` (`8.91 GB`) weight transfer** | `346–479 Mbps` | `372 Mbps` (`262.8s` wall) | **`889 Mbps` delivery / `969 Mbps` BBR peak (`135.1s` wall)** |
+| **`glimmer-4bit` cold prefill (64-tok prompt)** | `40.45 tok/s` | `30.20 tok/s` | **`65.56 tok/s`** (`14.08 tok/s` decode) |
+| **`glimmer-4bit` warm 64-tok (same prompt, `42/133` draft)** | n/a | `7.73 tok/s` (`11.6s`) | **`12.19 tok/s`** (`7.8s`, `+58%`) |
+| **`glimmer-4bit` warm 200-tok Rust (same prompt, `135/431` draft)** | `11.11 tok/s` | `10.91 tok/s` (`21.2s`) | **`14.23 tok/s`** (`15.8s`, `+30%`) |
+
+- **Why MoE jumped 16x–28x:** Over Wi-Fi (`~7.7 ms` RTT), un-drafted MoE models (`gemma-4-26B-A4B`) stall on synchronous per-layer RPC round-trips. Dropping RTT to `0.119 ms` over direct `1 GbE` eliminated the RTT wall completely (`35.17 tok/s` warm) and unloaded cleanly back to **`HOLE 0 = 12,445.38 MiB` (`99.72%`, `radv_drv = 1.19 MiB`)** before hot-swapping straight into `glimmer-4bit` with zero console restarts.
+- **Why USB 3.0 beat USB 2.0 on `DFlash-2` too:** Across 3 prompts, `DFlash-2` returned `123.7 MB` of target feature tensors from the PS5 back to the host. Half-duplex USB 2.0 (`480M`) bottlenecked both bulk loading (`372 Mbps`) and feature return; moving the same ASIX AX88179 adapter to a USB 3.0 (`5000M`) port doubled cold load throughput to `889 Mbps` (`969 Mbps` BBR peak) and boosted both prefill (`65.56 tok/s`) and decode (`14.23 tok/s`).
+
 ---
 
 ## Honest Limitations & Negative Results
 
-- **MoE models over Wi-Fi RPC are RTT-bound:** Running `gemma-4-26B-A4B` (`3.75 GiB` shard on PS5) across the same 3-GPU pool executed cleanly with zero errors, but sparse per-layer routing over Wi-Fi RTT limited decode to `1.23–2.22 tok/s` (warm prefill `3.87–5.24 tok/s`). Dense models paired with multi-token verification (`DFlash-2`) amortize the network round-trip much better (`11.1–16.1 tok/s`).
+- **Wi-Fi vs. wired Ethernet matters hugely for MoE models:** Running `gemma-4-26B-A4B` (`3.76 GB` shard on PS5) over Wi-Fi RTT was limited to `1.23–2.22 tok/s` (warm prefill `3.87–5.24 tok/s`). Over direct wired `1 GbE` (`0.119 ms` min RTT), the exact same model jumped to **`35.17 tok/s`** warm. If you must stay on Wi-Fi, dense models paired with multi-token verification (`DFlash-2`) amortize the network round-trip much better (`11.1–16.1 tok/s`).
 - **OrbisOS title `/data` write throttle:** Direct POSIX writes from a title to `/data` hit OrbisOS throttling (~1.2–2 MB/s after ~1.4–2 GB, and heavy latency penalties under high-frequency `fflush()`). Local RPC disk caching (`-c`) is intentionally disabled in `title/main.cpp` in favor of direct-to-VRAM BBR streaming, and `[dmem-map]` logging is buffered to a single flush per real model unload.
 - **Ceiling high-water mark for host heap:** The first time a process compiles a much larger model (e.g. stepping from 0.5B to 30B), `dlmalloc` retains some ceiling-packed direct-memory segments (`12,450.6 → 12,371.8 MiB`, `-78.8 MiB` at the ceiling). Because these stay strictly above `HOLE 0`, they do not fragment the main arena and remain bounded by the largest model run.
 - **Single-console verification so far:** All measurements above were collected on one fat PS5 running FW 14.23. Independent verification on other PS5 units and firmware versions (7.00–14.23) is welcomed. Open an issue or PR with your `100-swap-results.csv`.

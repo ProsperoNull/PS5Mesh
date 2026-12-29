@@ -199,3 +199,29 @@ Dec 29 05:21:42 host llama-server[1640268]: [46731] 5.19.704.301 I slot print_ti
 [dmem-map]   PINNED [12452.56 .. 12452.58 MiB] (0.02 MiB)
 [dmem-map]   HOLE 6 [12452.58 .. 12452.63 MiB] (0.05 MiB)
 [dmem-map]   PINNED [12452.63 .. 12452.64 MiB] (0.02 MiB)
+
+
+=== 8. Direct Point-to-Point USB 3.0 1 GbE (ASIX AX88179, 5000M bus, 0.12 ms RTT) ===
+--- 8a. USB 2.0 (480M bus) baseline comparison (glimmer-4bit, 8.91 GB on PS5) ---
+1. COLD LOAD + 64-tok: wall=262.8s | pp=30.20 t/s | tg=11.56 t/s | draft=44/125
+2. WARM 64-tok:        wall=11.6s  | pp=6.61 t/s  | tg=7.73 t/s  | draft=42/133
+3. WARM 200-tok Rust:  wall=21.2s  | pp=7.39 t/s  | tg=10.91 t/s | draft=135/431
+ESTAB 0 0 <HOST_DIRECT_IP>:55578 <PS5_DIRECT_IP>:30054
+  bbr:(bw:372Mbps,mrtt:0.154) delivery_rate 332Mbps bytes_sent:8908701625 bytes_received:123728980 busy:210505ms minrtt:0.124 snd_wnd:524288
+
+--- 8b. USB 3.0 (5000M bus) Part 1: gemma-4-26B-A4B (MoE, 3.76 GB on PS5) ---
+gemma4-26b COLD + 64-tok: wall=136.6s | pp=31.78 t/s | tg=21.27 t/s
+gemma4-26b WARM 64-tok:   wall=3.5s   | pp=21.91 t/s | tg=35.17 t/s
+ESTAB 0 0 <HOST_DIRECT_IP>:50514 <PS5_DIRECT_IP>:30054
+  bbr:(bw:368Mbps,mrtt:0.119) bytes_sent:3761262152 bytes_received:9037774 busy:35089ms (857.5 Mbps effective) rwnd_limited:1ms(0.0%) minrtt:0.119 snd_wnd:524288
+
+--- 8c. PS5 [dmem-map] after gemma4-26b unload (ZERO console restarts) ---
+[dmem-map] after_client_1 | pool=12480.0MiB vk_free=12452.8MiB radv_avail=12452.8MiB radv_drv=1.19MiB holes=15 total_free=12452.8MiB largest=12445.4MiB heap=70.00MiB(peak=76.00,segs=19) flex=127.0MiB
+[dmem-map]   HOLE 0 [2.00 .. 12447.38 MiB] (12445.38 MiB)
+
+--- 8d. USB 3.0 (5000M bus) Part 2: Zero-restart hot-swap -> glimmer-4bit (30B + DFlash-2, 8.91 GB on PS5) ---
+glimmer-4bit COLD + 64-tok: wall=135.1s | pp=65.56 t/s | tg=14.08 t/s | draft=44/125
+glimmer-4bit WARM 64-tok:   wall=7.8s   | pp=8.70 t/s  | tg=12.19 t/s | draft=42/133
+glimmer-4bit WARM 200 Rust: wall=15.8s  | pp=12.08 t/s | tg=14.23 t/s | draft=135/431
+ESTAB 0 0 <HOST_DIRECT_IP>:59050 <PS5_DIRECT_IP>:30054
+  bbr:(bw:969Mbps,mrtt:0.133) delivery_rate 889Mbps bytes_sent:8908701625 bytes_received:123728980 busy:90679ms rwnd_limited:2ms(0.0%) minrtt:0.118 snd_wnd:524288
