@@ -21,6 +21,7 @@ By instrumenting the live console with a **16 KiB recursive OrbisOS direct-memor
 | **100 consecutive full-GPU model swaps (zero restarts)** | Fails / requires `LoadExec` title restart | **`100 / 100` verified, `0` restarts, `+0.00 MiB` drift** |
 | **Idle RADV driver VRAM after session close** | Retained `prealloc` / staging / zombie BOs | **`1.53 MiB`** flat across all 100 swaps |
 | **Upstream `PS5_PayloadSDK` host unit test suite** | Baseline | **`199 / 199` checks pass** (`-Wall -Wextra -Werror`) |
+| **Firmware & `llama.cpp` wire compatibility** | Public `PS5LM` targets FW `7.00–13.60` (RPC v8/v10) | **Native PS5 FW `14.23`** (`0x14230000`) + **RPC v12.0.0** (`b13792+`) |
 | **30B + `DFlash-2` multi-GPU (RTX 5060 Ti + RTX 2070 + PS5)** | Incompatible with public RPC v8/v10 builds | **`16.09 tok/s`** warm (`8.91 GB` on PS5, `0` restarts) |
 
 ---
@@ -145,10 +146,14 @@ PS5Mesh/
 Everything here runs in an **isolated title slot (`PPSA99590`)** so it will not overwrite or conflict with existing `PS5LM` (`PPSA99575`), `PS5LM Plus` (`PPSA99581`), or `PS5SD` (`PPSA99576`) installations.
 
 ### Prerequisites
-- **PlayStation 5** on jailbreakable firmware (`7.00`–`14.23`; tested on FW `14.23`) with:
+- **PlayStation 5 on jailbreakable firmware (`7.00`–`14.23` — built and verified live on FW `14.23`)** with:
   - `ftpsrv` running on port `2121`
   - `elfldr` running on port `9021` (optional — for hands-free remote launches)
   - A homebrew launcher / mounter (e.g., ShadowMount Plus / Itemzflow)
+- **Why FW `14.23` needs this setup:** Public `PS5LM` / `PS5LM Fleet` releases target firmware `7.00–13.60` and older `llama.cpp` (`b11827`, RPC v8/v10). `PS5Mesh` builds a native **FW `14.23`** (`0x14230000`) worker linked directly against current **`llama.cpp` `b13792+` (RPC v12.0.0 + `DFlash-2`)**:
+  - `eboot.bin` is linked with `--module-sdk 0x02000009 --companion-sdk 0x08050001` so it boots cleanly on FW `14.23` as well as earlier firmwares.
+  - `launch-PPSA99590.elf` is compiled with `ps5-payload-dev/sdk` `master` (`SDK50_DIR`, which adds `0x14230000` CRT support) so `elfldr :9021` can launch the title remotely on FW `14.23`.
+  - FW `14.23`'s TCP stack was verified live to honor **`512 KiB` `SO_RCVBUF`/`SO_SNDBUF`** (`ss -ti` `snd_wnd: 524288`), allowing `346–479 Mbps` direct-to-VRAM streaming over Wi-Fi with TCP BBR.
 - **Linux host** (x86_64) with `podman` or `docker`, `git`, `cargo` (for the Rust benchmark harness), and `llama.cpp` (`b13792` or newer) built with `-DGGML_RPC=ON`.
 
 ### Step 1 — Clone Dependencies & Apply Patches
