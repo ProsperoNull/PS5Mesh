@@ -1,0 +1,25 @@
+Multi-License Repository (Upstream-Aligned)
+
+Each component in this repository matches the license of its upstream target
+project so patches can be contributed directly without license friction:
+
+- patches/01-ps5-mesa-direct-memory-reclamation.patch
+    Target: mihawk-99/PS5_Mesa (Mesa RADV PS5 winsys)
+    License: MIT (SPDX-License-Identifier: MIT)
+
+- patches/02-ps5-payload-sdk-top-down-direct-memory.patch
+    Target: mihawk-99/PS5_PayloadSDK (platform layer)
+    License: GPL-3.0-or-later (SPDX-License-Identifier: GPL-3.0-or-later)
+
+- patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch
+- patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch
+    Target: ggml-org/llama.cpp (ggml-rpc)
+    License: MIT (SPDX-License-Identifier: MIT)
+
+- title/
+    Minimal PS5 RPC v12.0.0 worker title and build script
+    License: GPL-3.0-or-later (SPDX-License-Identifier: GPL-3.0-or-later)
+
+- bench/
+    Benchmark harness (ps5mesh-swap-bench) and hardware measurement artifacts
+    License: MIT (SPDX-License-Identifier: MIT)

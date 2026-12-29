@@ -1,0 +1,8 @@
+target/
+*.log
+*.o
+*.a
+*.elf
+*.bin
+*.prx
+.DS_Store

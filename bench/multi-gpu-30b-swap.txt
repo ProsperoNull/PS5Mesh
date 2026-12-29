@@ -1,0 +1,201 @@
+=== 0. Pre-30B PS5 dmem-map (after 104 client runs, ZERO console restarts) ===
+[dmem-map]   HOLE 0 [2.00 .. 12452.56 MiB] (12450.56 MiB)
+[dmem-map] after_client_104 | pool=12480.0MiB vk_free=12444.0MiB radv_avail=12444.0MiB radv_drv=8.03MiB holes=18 total_free=12444.0MiB largest=12424.0MiB heap=110.00MiB(peak=116.00,segs=31) flex=87.0MiB
+[dmem-map]   HOLE 0 [2.00 .. 12426.00 MiB] (12424.00 MiB)
+
+=== 1. Loading & Running glimmer-4bit (30B Q4_K_P + DFlash-2) across Node-A CUDA + Node-B CUDA + PS5 RPC v12.0.0 ===
+Split: tensor-split=28,21,4 (RPC0=PS5 ~9.5 GiB, RPC1=Node-B ~6.4 GiB, CUDA0=Node-A ~1.4 GiB + DFlash-2 1.5 GiB)
+Cold 64-tok wall (includes 30B multi-GPU load): 293s
+{
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 167,
+    "prompt_ms": 4128.344,
+    "prompt_per_token_ms": 24.720622754491018,
+    "prompt_per_second": 40.45205535197648,
+    "predicted_n": 64,
+    "predicted_ms": 8278.521,
+    "predicted_per_token_ms": 131.40509523809524,
+    "predicted_per_second": 7.610054984459181,
+    "draft_n": 143,
+    "draft_n_accepted": 39
+  },
+  "usage": {
+    "completion_tokens": 64,
+    "prompt_tokens": 167,
+    "total_tokens": 231,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "content": ""
+}
+
+=== 2. Warm 64-token completion ===
+{
+  "timings": {
+    "cache_n": 145,
+    "prompt_n": 27,
+    "prompt_ms": 2659.727,
+    "prompt_per_token_ms": 98.5084074074074,
+    "prompt_per_second": 10.151417795886571,
+    "predicted_n": 64,
+    "predicted_ms": 3916.36,
+    "predicted_per_token_ms": 62.16444444444445,
+    "predicted_per_second": 16.08636591120326,
+    "draft_n": 85,
+    "draft_n_accepted": 50
+  },
+  "usage": {
+    "completion_tokens": 64,
+    "prompt_tokens": 172,
+    "total_tokens": 236,
+    "prompt_tokens_details": {
+      "cached_tokens": 145
+    }
+  },
+  "content": ""
+}
+
+=== 3. Warm 200-token Rust code completion (DFlash-2 draft stress test) ===
+{
+  "timings": {
+    "cache_n": 145,
+    "prompt_n": 38,
+    "prompt_ms": 2639.431,
+    "prompt_per_token_ms": 69.45871052631578,
+    "prompt_per_second": 14.397042392849064,
+    "predicted_n": 200,
+    "predicted_ms": 17912.753,
+    "predicted_per_token_ms": 90.01383417085428,
+    "predicted_per_second": 11.109403451272955,
+    "draft_n": 516,
+    "draft_n_accepted": 125
+  },
+  "usage": {
+    "completion_tokens": 200,
+    "prompt_tokens": 183,
+    "total_tokens": 383,
+    "prompt_tokens_details": {
+      "cached_tokens": 145
+    }
+  },
+  "content": ""
+}
+
+=== 4. Host live TCP BBR stats & VRAM breakdown ===
+State Recv-Q Send-Q Local Address:Port   Peer Address:Port 
+ESTAB 0      0      <HOST_IP>:45370 <PS5_IP>:30054
+	 bbr wscale:7,10 rto:206 rtt:5.584/8.754 ato:40 mss:1448 pmtu:1500 rcvmss:1448 advmss:1448 cwnd:167 ssthresh:218 bytes_sent:8908844111 bytes_acked:8908844112 bytes_received:130037133 segs_out:6166350 segs_in:3170859 data_segs_out:6158011 data_segs_in:92582 bbr:(bw:343Mbps,mrtt:0.438,pacing_gain:1.25,cwnd_gain:2) send 346Mbps lastsnd:60 lastrcv:56 lastack:56 pacing_rate 425Mbps delivery_rate 38.3Mbps delivered:6158012 app_limited busy:216088ms rwnd_limited:10798ms(5.0%) reordering:38 rcv_rtt:2 rcv_space:179552 rcv_ssthresh:512506 minrtt:0.35 snd_wnd:524288 rcv_wnd:513024
+---
+NVIDIA GeForce RTX 5060 Ti, 5537 MiB, 8151 MiB
+NVIDIA GeForce RTX 2070, 6932 MiB, 8192 MiB
+Dec 29 05:11:09 host llama-server[1320094]: 77.00.548.855 I srv          load:   /srv/fast/models/glimmer/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf
+Dec 29 05:11:09 host llama-server[1320094]: 77.00.548.855 I srv          load:   --spec-draft-n-max
+Dec 29 05:11:09 host llama-server[1320094]: 77.00.548.855 I srv          load:   --n-gpu-layers-draft
+Dec 29 05:11:09 host llama-server[1320094]: 77.00.548.862 I srv          load:   draft-dflash2
+Dec 29 05:15:13 host llama-server[1320094]: [45325] 4.03.331.794 I common_speculative_init_result: loading draft model '/srv/fast/models/glimmer/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf'
+Dec 29 05:15:14 host llama-server[1320094]: [45325] 4.04.626.356 I common_speculative_impl_draft_dflash: adding speculative implementation 'draft-dflash2'
+Dec 29 05:15:14 host llama-server[1320094]: [45325] 4.04.626.359 I common_speculative_impl_draft_dflash: - n_max=7, n_min=0, p_min=0.00
+Dec 29 05:15:14 host llama-server[1320094]: [45325] 4.04.626.360 I common_speculative_impl_draft_dflash: - block_size=16, mask_token_id=201818, n_extract=5
+Dec 29 05:15:19 host llama-server[1320094]: [45325] #14 0x000074c2353dbaac in common_speculative_impl_draft_dflash2::draft(std::vector<common_speculative_draft_params, std::allocator<common_speculative_draft_params> >&) () from /opt/llama-cpp/llama-b13792/libllama-common.so.1
+Dec 29 05:15:19 host llama-server[1320094]: [45325] #15 0x000074c2353bfe24 in common_speculative_draft(common_speculative*) () from /opt/llama-cpp/llama-b13792/libllama-common.so.1
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.400 I srv          load:   --device-draft
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.400 I srv          load:   CUDA0
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.400 I srv          load:   --model-draft
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.401 I srv          load:   /srv/fast/models/glimmer/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.401 I srv          load:   --spec-draft-n-max
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.402 I srv          load:   --n-gpu-layers-draft
+Dec 29 05:16:22 host llama-server[1640268]: 0.02.035.404 I srv          load:   draft-dflash2
+Dec 29 05:21:00 host llama-server[1640268]: [46731] 4.38.278.658 I common_speculative_init_result: loading draft model '/srv/fast/models/glimmer/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf'
+Dec 29 05:21:02 host llama-server[1640268]: [46731] 4.39.953.981 I common_speculative_impl_draft_dflash: adding speculative implementation 'draft-dflash2'
+Dec 29 05:21:02 host llama-server[1640268]: [46731] 4.39.953.989 I common_speculative_impl_draft_dflash: - n_max=7, n_min=0, p_min=0.00
+Dec 29 05:21:02 host llama-server[1640268]: [46731] 4.39.953.990 I common_speculative_impl_draft_dflash: - block_size=16, mask_token_id=201818, n_extract=5
+Dec 29 05:21:15 host llama-server[1640268]: [46731] 4.52.520.031 I slot print_timing: id  0 | task 0 | prompt eval time =    4128.34 ms /   167 tokens (   24.72 ms per token,    40.45 tokens per second)
+Dec 29 05:21:15 host llama-server[1640268]: [46731] 4.52.520.033 I slot print_timing: id  0 | task 0 |        eval time =    8278.52 ms /    64 tokens (  131.41 ms per token,     7.61 tokens per second)
+Dec 29 05:21:15 host llama-server[1640268]: [46731] 4.52.520.044 I slot print_timing: id  0 | task 0 | draft acceptance = 0.27273 (   39 accepted /   143 generated), mean len =  2.70
+Dec 29 05:21:21 host llama-server[1640268]: [46731] 4.59.132.124 I slot print_timing: id  0 | task 28 | prompt eval time =    2659.73 ms /    27 tokens (   98.51 ms per token,    10.15 tokens per second)
+Dec 29 05:21:21 host llama-server[1640268]: [46731] 4.59.132.126 I slot print_timing: id  0 | task 28 |        eval time =    3916.36 ms /    64 tokens (   62.16 ms per token,    16.09 tokens per second)
+Dec 29 05:21:21 host llama-server[1640268]: [46731] 4.59.132.132 I slot print_timing: id  0 | task 28 | draft acceptance = 0.58824 (   50 accepted /    85 generated), mean len =  4.85
+Dec 29 05:21:42 host llama-server[1640268]: [46731] 5.19.704.274 I slot print_timing: id  0 | task 45 | prompt eval time =    2639.43 ms /    38 tokens (   69.46 ms per token,    14.40 tokens per second)
+Dec 29 05:21:42 host llama-server[1640268]: [46731] 5.19.704.282 I slot print_timing: id  0 | task 45 |        eval time =   17912.75 ms /   200 tokens (   90.01 ms per token,    11.11 tokens per second)
+Dec 29 05:21:42 host llama-server[1640268]: [46731] 5.19.704.301 I slot print_timing: id  0 | task 45 | draft acceptance = 0.24225 (  125 accepted /   516 generated), mean len =  2.69
+
+=== 5. Unloading glimmer-4bit (~9.5+ GiB PS5 shard) without restarting PS5 ===
+{"success":true}
+
+=== 6. Post-30B-unload PS5 dmem-map (ZERO console restarts after 104 prior runs + 10 GiB 30B model!) ===
+[dmem-map]   HOLE 5 [12450.94 .. 12452.56 MiB] (1.63 MiB)
+[dmem-map]   PINNED [12452.56 .. 12452.58 MiB] (0.02 MiB)
+[dmem-map]   HOLE 6 [12452.58 .. 12452.63 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.63 .. 12452.64 MiB] (0.02 MiB)
+[dmem-map]   HOLE 7 [12452.64 .. 12452.69 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.69 .. 12452.70 MiB] (0.02 MiB)
+[dmem-map]   HOLE 8 [12452.70 .. 12452.88 MiB] (0.17 MiB)
+[dmem-map]   PINNED [12452.88 .. 12452.89 MiB] (0.02 MiB)
+[dmem-map]   HOLE 9 [12452.89 .. 12453.19 MiB] (0.30 MiB)
+[dmem-map]   PINNED [12453.19 .. 12453.20 MiB] (0.02 MiB)
+[dmem-map]   HOLE 10 [12453.20 .. 12453.25 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12453.25 .. 12453.77 MiB] (0.52 MiB)
+[dmem-map]   HOLE 11 [12453.77 .. 12454.00 MiB] (0.23 MiB)
+[dmem-map]   PINNED [12454.00 .. 12454.02 MiB] (0.02 MiB)
+[dmem-map]   HOLE 12 [12454.02 .. 12454.06 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12454.06 .. 12454.08 MiB] (0.02 MiB)
+[dmem-map]   HOLE 13 [12454.08 .. 12454.25 MiB] (0.17 MiB)
+[dmem-map]   PINNED [12454.25 .. 12454.27 MiB] (0.02 MiB)
+[dmem-map]   HOLE 14 [12454.27 .. 12455.00 MiB] (0.73 MiB)
+[dmem-map]   PINNED [12455.00 .. 12455.02 MiB] (0.02 MiB)
+[dmem-map]   HOLE 15 [12455.02 .. 12455.44 MiB] (0.42 MiB)
+[dmem-map]   PINNED [12455.44 .. 12459.44 MiB] (4.00 MiB)
+[dmem-map]   HOLE 16 [12459.44 .. 12459.50 MiB] (0.06 MiB)
+[dmem-map]   PINNED [12459.50 .. 12459.75 MiB] (0.25 MiB)
+[dmem-map]   HOLE 17 [12459.75 .. 12459.88 MiB] (0.13 MiB)
+[dmem-map]   PINNED [12459.88 .. 12459.91 MiB] (0.03 MiB)
+[dmem-map]   HOLE 18 [12459.91 .. 12459.94 MiB] (0.03 MiB)
+[dmem-map]   PINNED [12459.94 .. 12463.95 MiB] (4.02 MiB)
+[dmem-map]   HOLE 19 [12463.95 .. 12464.00 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12464.00 .. 12480.00 MiB] (16.00 MiB)
+
+=== 6b. Exact after_client_105 header & HOLE 0 (post 8.91 GB 30B unload) ===
+[dmem-map] after_client_105 | pool=12480.0MiB vk_free=12409.0MiB radv_avail=12409.0MiB radv_drv=9.03MiB holes=20 total_free=12409.0MiB largest=12371.8MiB heap=128.00MiB(peak=182.00,segs=41) flex=101.0MiB
+[dmem-map]   PINNED [0.00 .. 2.00 MiB] (2.00 MiB)
+[dmem-map]   HOLE 0 [2.00 .. 12373.75 MiB] (12371.75 MiB)
+[dmem-map]   PINNED [12373.75 .. 12375.75 MiB] (2.00 MiB)
+[dmem-map]   HOLE 1 [12375.75 .. 12394.00 MiB] (18.25 MiB)
+[dmem-map]   PINNED [12394.00 .. 12429.72 MiB] (35.72 MiB)
+[dmem-map]   HOLE 2 [12429.72 .. 12431.75 MiB] (2.03 MiB)
+[dmem-map]   PINNED [12431.75 .. 12432.75 MiB] (1.00 MiB)
+[dmem-map]   HOLE 3 [12432.75 .. 12444.00 MiB] (11.25 MiB)
+[dmem-map]   PINNED [12444.00 .. 12447.38 MiB] (3.38 MiB)
+[dmem-map]   HOLE 4 [12447.38 .. 12448.94 MiB] (1.56 MiB)
+[dmem-map]   PINNED [12448.94 .. 12450.94 MiB] (2.00 MiB)
+[dmem-map]   HOLE 5 [12450.94 .. 12452.56 MiB] (1.63 MiB)
+[dmem-map]   PINNED [12452.56 .. 12452.58 MiB] (0.02 MiB)
+[dmem-map]   HOLE 6 [12452.58 .. 12452.63 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.63 .. 12452.64 MiB] (0.02 MiB)
+
+=== 7. Post-30B hot-swap back to Qwen2.5-0.5B (session #106, STILL ZERO RESTARTS) ===
+	top_k = 40, top_p = 0.950, min_p = 0.050, xtc_probability = 0.000, xtc_threshold = 0.100, typical_p = 1.000, top_n_sigma = -1.000, temp = 0.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000, adaptive_target = -1.000, adaptive_decay = 0.900
+100°C [end of text]
+0.09.974.100 I common_perf_print:        load time =    8642.46 ms
+0.09.974.101 I common_perf_print: prompt eval time =     103.77 ms /    11 tokens (    9.43 ms per token,   106.00 tokens per second)
+0.09.974.102 I common_perf_print:        eval time =     115.64 ms /     4 runs   (   28.91 ms per token,    34.59 tokens per second)
+0.09.974.104 I common_perf_print: unaccounted time =       2.14 ms /   1.0 %      (total - sampling - prompt eval - eval) / (total)
+=== PS5 after_client_106 map ===
+[dmem-map] after_client_106 | pool=12480.0MiB vk_free=12409.0MiB radv_avail=12409.0MiB radv_drv=9.03MiB holes=20 total_free=12409.0MiB largest=12371.8MiB heap=128.00MiB(peak=182.00,segs=41) flex=101.0MiB
+[dmem-map]   PINNED [0.00 .. 2.00 MiB] (2.00 MiB)
+[dmem-map]   HOLE 0 [2.00 .. 12373.75 MiB] (12371.75 MiB)
+[dmem-map]   PINNED [12373.75 .. 12375.75 MiB] (2.00 MiB)
+[dmem-map]   HOLE 1 [12375.75 .. 12394.00 MiB] (18.25 MiB)
+[dmem-map]   PINNED [12394.00 .. 12429.72 MiB] (35.72 MiB)
+[dmem-map]   HOLE 2 [12429.72 .. 12431.75 MiB] (2.03 MiB)
+[dmem-map]   PINNED [12431.75 .. 12432.75 MiB] (1.00 MiB)
+[dmem-map]   HOLE 3 [12432.75 .. 12444.00 MiB] (11.25 MiB)
+[dmem-map]   PINNED [12444.00 .. 12447.38 MiB] (3.38 MiB)
+[dmem-map]   HOLE 4 [12447.38 .. 12448.94 MiB] (1.56 MiB)
+[dmem-map]   PINNED [12448.94 .. 12450.94 MiB] (2.00 MiB)
+[dmem-map]   HOLE 5 [12450.94 .. 12452.56 MiB] (1.63 MiB)
+[dmem-map]   PINNED [12452.56 .. 12452.58 MiB] (0.02 MiB)
+[dmem-map]   HOLE 6 [12452.58 .. 12452.63 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.63 .. 12452.64 MiB] (0.02 MiB)

@@ -1,0 +1,75 @@
+diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
+index 3b110be..052972b 100644
+--- a/ggml/src/ggml-rpc/ggml-rpc.cpp
++++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
+@@ -2780,7 +2780,7 @@ static bool rpc_serve(const socket_ptr & sock, rpc_server & server, handler_t ha
+ }
+ 
+ static void rpc_serve_client(const std::vector<ggml_backend_t> & backends, const char * cache_dir,
+-                             socket_ptr sock) {
++                             socket_ptr sock, bool * out_used_resources = nullptr) {
+     rpc_server server(backends, cache_dir);
+     uint8_t cmd;
+     if (!sock->recv_data(&cmd, 1)) {
+@@ -2845,13 +2845,13 @@ static void rpc_serve_client(const std::vector<ggml_backend_t> & backends, const
+                     break;
+                 }
+                 case RPC_CMD_SET_TENSOR_2D:     ok = recv_msg(sock, input) && server.set_tensor_2d(input); break;
+-                case RPC_CMD_GRAPH_COMPUTE:     ok = recv_msg(sock, input) && server.graph_compute(input); break;
++                case RPC_CMD_GRAPH_COMPUTE:     if (out_used_resources) *out_used_resources = true; ok = recv_msg(sock, input) && server.graph_compute(input); break;
+                 case RPC_CMD_SUPPORTS_OP_BATCH: {
+                     std::vector<uint8_t> response;
+                     ok = recv_msg(sock, input) && server.supports_op_batch(input, response) && send_msg(sock, response.data(), response.size());
+                     break;
+                 }
+-                case RPC_CMD_ALLOC_BUFFER:      ok = rpc_serve<RPC_CMD_ALLOC_BUFFER>     (sock, server, &rpc_server::alloc_buffer);      break;
++                case RPC_CMD_ALLOC_BUFFER:      if (out_used_resources) *out_used_resources = true; ok = rpc_serve<RPC_CMD_ALLOC_BUFFER>     (sock, server, &rpc_server::alloc_buffer);      break;
+                 case RPC_CMD_GET_ALIGNMENT:     ok = rpc_serve<RPC_CMD_GET_ALIGNMENT>    (sock, server, &rpc_server::get_alignment);     break;
+                 case RPC_CMD_GET_MAX_SIZE:      ok = rpc_serve<RPC_CMD_GET_MAX_SIZE>     (sock, server, &rpc_server::get_max_size);      break;
+                 case RPC_CMD_GET_ALLOC_SIZE:    ok = rpc_serve<RPC_CMD_GET_ALLOC_SIZE>   (sock, server, &rpc_server::get_alloc_size);    break;
+@@ -2866,7 +2866,7 @@ static void rpc_serve_client(const std::vector<ggml_backend_t> & backends, const
+                 case RPC_CMD_GET_TENSOR:        ok = rpc_serve<RPC_CMD_GET_TENSOR>       (sock, server, &rpc_server::get_tensor);        break;
+                 case RPC_CMD_GET_TENSOR_2D:     ok = rpc_serve<RPC_CMD_GET_TENSOR_2D>    (sock, server, &rpc_server::get_tensor_2d);     break;
+                 case RPC_CMD_COPY_TENSOR:       ok = rpc_serve<RPC_CMD_COPY_TENSOR>      (sock, server, &rpc_server::copy_tensor);       break;
+-                case RPC_CMD_GRAPH_RECOMPUTE:   ok = rpc_serve<RPC_CMD_GRAPH_RECOMPUTE>  (sock, server, &rpc_server::graph_recompute);   break;
++                case RPC_CMD_GRAPH_RECOMPUTE:   if (out_used_resources) *out_used_resources = true; ok = rpc_serve<RPC_CMD_GRAPH_RECOMPUTE>  (sock, server, &rpc_server::graph_recompute);   break;
+                 case RPC_CMD_COMM_INIT:         ok = rpc_serve<RPC_CMD_COMM_INIT>        (sock, server, &rpc_server::comm_init);         break;
+                 case RPC_CMD_COMM_ALLREDUCE:    ok = rpc_serve<RPC_CMD_COMM_ALLREDUCE>   (sock, server, &rpc_server::comm_allreduce);    break;
+                 case RPC_CMD_COMM_FREE:         ok = rpc_serve<RPC_CMD_COMM_FREE>        (sock, server, &rpc_server::comm_free);         break;
+@@ -2886,6 +2886,8 @@ static void rpc_serve_client(const std::vector<ggml_backend_t> & backends, const
+     }
+ }
+ 
++extern "C" void ggml_rpc_on_client_closed(void) __attribute__((weak));
++
+ void ggml_backend_rpc_start_server(const char * endpoint, const char * cache_dir,
+                                    size_t n_threads, size_t n_devices, ggml_backend_dev_t * devices) {
+     if (n_devices == 0 || devices == nullptr) {
+@@ -2948,8 +2950,26 @@ void ggml_backend_rpc_start_server(const char * endpoint, const char * cache_dir
+             return;
+         }
+         LOG_INFO("Accepted client connection\n");
+-        rpc_serve_client(backends, cache_dir, client_socket);
++        bool used_resources = false;
++        rpc_serve_client(backends, cache_dir, client_socket, &used_resources);
+         LOG_INFO("Client connection closed\n");
++        if (used_resources) {
++            for (size_t i = 0; i < backends.size(); i++) {
++                ggml_backend_free(backends[i]);
++                auto dev = devices[i];
++                backends[i] = ggml_backend_dev_init(dev, nullptr);
++                if (!backends[i]) {
++                    LOG_ERROR("Failed to reinit backend %zu after client close\n", i);
++                    return;
++                }
++                ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++                if (reg) {
++                    auto set_n = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_set_n_threads");
++                    if (set_n) set_n(backends[i], n_threads);
++                }
++            }
++            if (ggml_rpc_on_client_closed) ggml_rpc_on_client_closed();
++        }
+     }
+     rpc_transport_shutdown();
+     for (auto backend : backends) {

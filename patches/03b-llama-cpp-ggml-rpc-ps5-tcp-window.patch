@@ -1,0 +1,81 @@
+diff --git a/ggml/src/ggml-rpc/transport.cpp b/ggml/src/ggml-rpc/transport.cpp
+index 81bbb3d..1c16c05 100644
+--- a/ggml/src/ggml-rpc/transport.cpp
++++ b/ggml/src/ggml-rpc/transport.cpp
+@@ -818,8 +818,14 @@ bool socket_t::impl::send_data(const void * data, size_t size) {
+     size_t bytes_sent = 0;
+     while (bytes_sent < size) {
+         size_t size_to_send = std::min(size - bytes_sent, MAX_CHUNK_SIZE);
+-        ssize_t n = send(fd, (const char *)data + bytes_sent, size_to_send, 0);
+-        if (n < 0) {
++        // PS5_RPC_V12_PATCHED: avoid SIGPIPE on peer disconnect
++#ifdef MSG_NOSIGNAL
++        const int send_flags = MSG_NOSIGNAL;
++#else
++        const int send_flags = 0;
++#endif
++        ssize_t n = send(fd, (const char *)data + bytes_sent, size_to_send, send_flags);
++        if (n <= 0) {
+             LOG_ERROR("send failed (bytes_sent=%zu, size_to_send=%zu)\n",
+                            bytes_sent, size_to_send);
+             return false;
+@@ -996,6 +1002,16 @@ static bool is_valid_fd(sockfd_t sockfd) {
+ 
+ static bool set_no_delay(sockfd_t sockfd) {
+     int flag = 1;
++#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
++    setsockopt(sockfd, SOL_SOCKET, SO_NOSIGPIPE, (char *)&flag, sizeof(int));
++#endif
++    // PS5_RPC_V12_SOCKBUF: expand TCP window on BSD/OrbisOS so LAN transfers are not 128KB rwnd_limited
++    for (int sz : {4 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024, 512 * 1024}) {
++        if (setsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, (char *)&sz, sizeof(sz)) == 0) break;
++    }
++    for (int sz : {4 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024, 512 * 1024}) {
++        if (setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, (char *)&sz, sizeof(sz)) == 0) break;
++    }
+     // set TCP_NODELAY to disable Nagle's algorithm
+     int ret = setsockopt(sockfd, IPPROTO_TCP, TCP_NODELAY, (char *)&flag, sizeof(int));
+     return ret == 0;
+@@ -1029,11 +1045,20 @@ socket_ptr socket_t::create_server(const char * host, int port) {
+         LOG_ERROR("Failed to set SO_REUSEADDR\n");
+         return nullptr;
+     }
++    for (int sz : {4 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024, 512 * 1024}) {
++        if (setsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, (char *)&sz, sizeof(sz)) == 0) break;
++    }
++    for (int sz : {4 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024, 512 * 1024}) {
++        if (setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, (char *)&sz, sizeof(sz)) == 0) break;
++    }
+     if (inet_addr(host) == INADDR_NONE) {
+         LOG_ERROR("Invalid host address: %s\n", host);
+         return nullptr;
+     }
+-    struct sockaddr_in serv_addr;
++    struct sockaddr_in serv_addr = {};
++#if defined(__FreeBSD__) || defined(__APPLE__)
++    serv_addr.sin_len = sizeof(serv_addr);
++#endif
+     serv_addr.sin_family = AF_INET;
+     serv_addr.sin_addr.s_addr = inet_addr(host);
+     serv_addr.sin_port = htons(port);
+@@ -1041,7 +1066,7 @@ socket_ptr socket_t::create_server(const char * host, int port) {
+     if (bind(sockfd, (struct sockaddr *) &serv_addr, sizeof(serv_addr)) < 0) {
+         return nullptr;
+     }
+-    if (listen(sockfd, 1) < 0) {
++    if (listen(sockfd, 8) < 0) {
+         return nullptr;
+     }
+     LOG_DBG("[%s] listening on %s:%d\n", __func__, host, port);
+@@ -1057,7 +1082,10 @@ socket_ptr socket_t::connect(const char * host, int port) {
+         LOG_ERROR("Failed to set TCP_NODELAY\n");
+         return nullptr;
+     }
+-    struct sockaddr_in addr;
++    struct sockaddr_in addr = {};
++#if defined(__FreeBSD__) || defined(__APPLE__)
++    addr.sin_len = sizeof(addr);
++#endif
+     addr.sin_family = AF_INET;
+     addr.sin_port = htons(port);
+     struct hostent * server = gethostbyname(host);

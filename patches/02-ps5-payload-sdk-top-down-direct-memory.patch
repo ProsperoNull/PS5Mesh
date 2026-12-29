@@ -1,0 +1,129 @@
+diff --git a/platform/src/exec.c b/platform/src/exec.c
+index 6f33612..e1c873f 100644
+--- a/platform/src/exec.c
++++ b/platform/src/exec.c
+@@ -102,8 +102,7 @@ ps5_exec_alloc(const struct ps5_exec_request *request, struct ps5_exec_region *r
+    if (exact && !ps5p_outside_gpu_window(request->address, bytes))
+       return PS5_EXEC_NO_PLACE;
+    int64_t start = -1;
+-   int32_t result = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes,
+-                                                  PS5P_DIRECT_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &start);
++   int32_t result = ps5p_alloc_direct_top_down(bytes, PS5P_DIRECT_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &start);
+    if (result != 0)
+       return result;
+    void *base = NULL;
+diff --git a/platform/src/heap.c b/platform/src/heap.c
+index 59034dc..c39039e 100644
+--- a/platform/src/heap.c
++++ b/platform/src/heap.c
+@@ -136,8 +136,7 @@ heap_map_locked(size_t bytes)
+       }
+    }
+    if (start == -1) {
+-      if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, HEAP_UNIT,
+-                                        PS5_KERNEL_DIRECT_TYPE_CPU, &start) != 0)
++      if (ps5p_alloc_direct_top_down(bytes, HEAP_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &start) != 0)
+          return (void *)-1;
+       if (sceKernelMapDirectMemory(&mapped, bytes, HEAP_PROTECTION, PS5_KERNEL_MAP_FIXED, start,
+                                    HEAP_UNIT) != 0 ||
+diff --git a/platform/src/placement.c b/platform/src/placement.c
+index 9e68b7d..cbc5632 100644
+--- a/platform/src/placement.c
++++ b/platform/src/placement.c
+@@ -119,3 +119,51 @@ ps5p_reserve_near(size_t bytes, uintptr_t anchor, uintptr_t hint, int no_place,
+    }
+    return no_place;
+ }
++
++static bool
++find_top_hole(int64_t lo, int64_t hi, size_t bytes, size_t alignment, unsigned depth,
++              int64_t *out_target)
++{
++   if (depth >= 16 || hi - lo < (int64_t)bytes)
++      return false;
++   int64_t phys = -1;
++   size_t avail = 0;
++   if (sceKernelAvailableDirectMemorySize(lo, hi, alignment, &phys, &avail) != 0 ||
++       avail < bytes || phys < lo)
++      return false;
++   int64_t hole_end = phys + (int64_t)avail;
++   if (hole_end > hi)
++      hole_end = hi;
++   if (hi - hole_end >= (int64_t)bytes &&
++       find_top_hole(hole_end, hi, bytes, alignment, depth + 1, out_target))
++      return true;
++   const int64_t align_i = (int64_t)alignment;
++   const int64_t target = ((hole_end - (int64_t)bytes) / align_i) * align_i;
++   if (target >= phys && target + (int64_t)bytes <= hi) {
++      *out_target = target;
++      return true;
++   }
++   if (phys - lo >= (int64_t)bytes)
++      return find_top_hole(lo, phys, bytes, alignment, depth + 1, out_target);
++   return false;
++}
++
++int32_t
++ps5p_alloc_direct_top_down(size_t bytes, size_t alignment, int memory_type,
++                           int64_t *physical_start)
++{
++   const int64_t pool = sceKernelGetDirectMemorySize();
++   if (alignment < PS5P_PAGE)
++      alignment = PS5P_PAGE;
++   if (pool > 0 && bytes > 0) {
++      for (unsigned attempt = 0; attempt < 4; attempt++) {
++         int64_t target = -1;
++         if (!find_top_hole(0, pool, bytes, alignment, 0, &target))
++            break;
++         if (sceKernelAllocateDirectMemory(target, target + (int64_t)bytes, bytes, alignment,
++                                           memory_type, physical_start) == 0)
++            return 0;
++      }
++   }
++   return sceKernelAllocateDirectMemory(0, pool, bytes, alignment, memory_type, physical_start);
++}
+diff --git a/platform/src/placement.h b/platform/src/placement.h
+index 4d202e7..610c85c 100644
+--- a/platform/src/placement.h
++++ b/platform/src/placement.h
+@@ -52,4 +52,11 @@ int ps5p_reserve_placed(size_t bytes, uintptr_t hint, size_t alignment, int no_p
+  * the anchor, outside the GPU window; the hint, when given and suitable, first. */
+ int ps5p_reserve_near(size_t bytes, uintptr_t anchor, uintptr_t hint, int no_place, void **address);
+ 
++/* Allocates direct memory from the top of the physical pool downward so
++ * long-lived small platform allocations (heap segments, cached thread stacks,
++ * shm/exec objects) stay packed at the ceiling instead of bisecting large GPU
++ * allocations from the bottom up. Falls back to unrestricted placement. */
++int32_t ps5p_alloc_direct_top_down(size_t bytes, size_t alignment, int memory_type,
++                                   int64_t *physical_start);
++
+ #endif /* PS5PLATFORM_PLACEMENT_H */
+diff --git a/platform/src/shm.c b/platform/src/shm.c
+index 130a4a7..2fa29c6 100644
+--- a/platform/src/shm.c
++++ b/platform/src/shm.c
+@@ -29,9 +29,7 @@ ps5_shm_create(size_t bytes, struct ps5_shm *shm)
+       return PS5_SHM_BAD_REQUEST;
+    const size_t rounded = ps5p_round_up(bytes, PS5P_DIRECT_UNIT);
+    int64_t start = -1;
+-   const int32_t result = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), rounded,
+-                                                        PS5P_DIRECT_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU,
+-                                                        &start);
++   const int32_t result = ps5p_alloc_direct_top_down(rounded, PS5P_DIRECT_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &start);
+    if (result != 0)
+       return result;
+    shm->direct_start = start;
+diff --git a/platform/src/threads.c b/platform/src/threads.c
+index 5a42ac9..ac6adac 100644
+--- a/platform/src/threads.c
++++ b/platform/src/threads.c
+@@ -91,8 +91,7 @@ stack_map(struct thread_stack *stack)
+    if (ps5p_reserve_placed(bytes + STACK_GUARD, 0, PS5P_DIRECT_UNIT, -1, &base) != 0)
+       return false;
+    int64_t start = -1;
+-   if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, PS5P_DIRECT_UNIT,
+-                                     PS5_KERNEL_DIRECT_TYPE_CPU, &start) != 0) {
++   if (ps5p_alloc_direct_top_down(bytes, PS5P_DIRECT_UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &start) != 0) {
+       sceKernelMunmap(base, bytes + STACK_GUARD);
+       return false;
+    }

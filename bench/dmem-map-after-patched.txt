@@ -1,0 +1,55 @@
+# Raw PlayStation 5 (FW 14.23, Fat Console) OrbisOS Direct-Memory Map — PATCHED
+# Captured verbatim at swap #100 (after_client_100) of 100 consecutive full-GPU model swaps
+# (Qwen2.5-0.5B-Instruct-Q4_K_M <-> SmolLM2-135M-Instruct-Q8_0, -c 32768 -ctk f16 -ctv f16 -fa on)
+# with ZERO console application restarts (0 LoadExec calls).
+#
+# Key findings visible below:
+#   - Boot baseline:     largest = 12,457.9 MiB | vk_free = 12,458.0 MiB
+#   - After 100 swaps:   largest = 12,450.6 MiB | vk_free = 12,452.5 MiB | radv_drv = 1.53 MiB
+#   - Swaps 1..100 drift: +0.00 MiB (first = 12,450.6 MiB, last = 12,450.6 MiB, min = max = 12,450.6 MiB)
+#   - 99.76% of the entire 12,480 MiB pool remains ONE SINGLE UNBROKEN CONTIGUOUS BLOCK:
+#       HOLE 0 [2.00 .. 12452.56 MiB] (12450.56 MiB)
+#   - Every warm RADV shader BO (1.53 MiB), cached thread stack (threads.c), and driver ring
+#     packs tightly in the top 27.44 MiB [12452.56 .. 12480.00 MiB].
+
+[dmem-map] boot | pool=12480.0MiB vk_free=12458.0MiB radv_avail=12458.0MiB radv_drv=0.00MiB holes=2 total_free=12458.0MiB largest=12457.9MiB heap=6.00MiB(peak=6.00,segs=3) flex=191.0MiB
+[dmem-map]   PINNED [0.00 .. 2.00 MiB] (2.00 MiB)
+[dmem-map]   HOLE 0 [2.00 .. 12459.94 MiB] (12457.94 MiB)
+[dmem-map]   PINNED [12459.94 .. 12463.95 MiB] (4.02 MiB)
+[dmem-map]   HOLE 1 [12463.95 .. 12464.00 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12464.00 .. 12480.00 MiB] (16.00 MiB)
+
+[dmem-map] after_client_100 | pool=12480.0MiB vk_free=12452.5MiB radv_avail=12452.5MiB radv_drv=1.53MiB holes=16 total_free=12452.5MiB largest=12450.6MiB heap=60.00MiB(peak=66.00,segs=22) flex=137.0MiB
+[dmem-map]   PINNED [0.00 .. 2.00 MiB] (2.00 MiB)
+[dmem-map]   HOLE 0 [2.00 .. 12452.56 MiB] (12450.56 MiB)
+[dmem-map]   PINNED [12452.56 .. 12452.58 MiB] (0.02 MiB)
+[dmem-map]   HOLE 1 [12452.58 .. 12452.63 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.63 .. 12452.64 MiB] (0.02 MiB)
+[dmem-map]   HOLE 2 [12452.64 .. 12452.69 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12452.69 .. 12452.70 MiB] (0.02 MiB)
+[dmem-map]   HOLE 3 [12452.70 .. 12452.88 MiB] (0.17 MiB)
+[dmem-map]   PINNED [12452.88 .. 12452.89 MiB] (0.02 MiB)
+[dmem-map]   HOLE 4 [12452.89 .. 12453.19 MiB] (0.30 MiB)
+[dmem-map]   PINNED [12453.19 .. 12453.20 MiB] (0.02 MiB)
+[dmem-map]   HOLE 5 [12453.20 .. 12453.25 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12453.25 .. 12453.77 MiB] (0.52 MiB)
+[dmem-map]   HOLE 6 [12453.77 .. 12454.00 MiB] (0.23 MiB)
+[dmem-map]   PINNED [12454.00 .. 12454.02 MiB] (0.02 MiB)
+[dmem-map]   HOLE 7 [12454.02 .. 12454.06 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12454.06 .. 12454.08 MiB] (0.02 MiB)
+[dmem-map]   HOLE 8 [12454.08 .. 12454.25 MiB] (0.17 MiB)
+[dmem-map]   PINNED [12454.25 .. 12454.27 MiB] (0.02 MiB)
+[dmem-map]   HOLE 9 [12454.27 .. 12454.38 MiB] (0.11 MiB)
+[dmem-map]   PINNED [12454.38 .. 12454.97 MiB] (0.59 MiB)
+[dmem-map]   HOLE 10 [12454.97 .. 12455.00 MiB] (0.03 MiB)
+[dmem-map]   PINNED [12455.00 .. 12455.02 MiB] (0.02 MiB)
+[dmem-map]   HOLE 11 [12455.02 .. 12455.44 MiB] (0.42 MiB)
+[dmem-map]   PINNED [12455.44 .. 12459.44 MiB] (4.00 MiB)
+[dmem-map]   HOLE 12 [12459.44 .. 12459.50 MiB] (0.06 MiB)
+[dmem-map]   PINNED [12459.50 .. 12459.75 MiB] (0.25 MiB)
+[dmem-map]   HOLE 13 [12459.75 .. 12459.88 MiB] (0.13 MiB)
+[dmem-map]   PINNED [12459.88 .. 12459.91 MiB] (0.03 MiB)
+[dmem-map]   HOLE 14 [12459.91 .. 12459.94 MiB] (0.03 MiB)
+[dmem-map]   PINNED [12459.94 .. 12463.95 MiB] (4.02 MiB)
+[dmem-map]   HOLE 15 [12463.95 .. 12464.00 MiB] (0.05 MiB)
+[dmem-map]   PINNED [12464.00 .. 12480.00 MiB] (16.00 MiB)

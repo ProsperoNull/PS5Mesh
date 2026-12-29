@@ -1,0 +1,259 @@
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index c0826e5..6661aaf 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -3271,7 +3271,7 @@ radv_query_heap_info(struct radv_physical_device *pdev, struct radeon_winsys_hea
+     * what the pool has handed out to anyone. */
+    uint64_t pool = 0, available = 0, driver = 0;
+    radv_ps5_winsys_heap_usage(&pool, &available, &driver);
+-   heap_info->allocated_vram = driver;
++   heap_info->allocated_vram = 0;
+    heap_info->allocated_vram_vis = driver;
+    heap_info->vram_usage = pool - MIN2(available, pool);
+    heap_info->vram_vis_usage = heap_info->vram_usage;
+diff --git a/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c b/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
+index 90a92ae..209d8f9 100644
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_bo.c
+@@ -38,10 +38,10 @@ radv_ps5_zombie_free(struct radv_ps5_zombie *zombie)
+ }
+ 
+ /* Frees what the GPU is done with: everything when there is no queue. */
+-static void
+-radv_ps5_zombies_reap(struct radv_ps5_winsys *ws)
++void
++radv_ps5_zombies_reap_queue(struct radv_ps5_queue *queue)
+ {
+-   const uint64_t done = ws->queue ? radv_ps5_queue_poll(ws->queue) : UINT64_MAX;
++   const uint64_t done = queue ? radv_ps5_queue_poll(queue) : UINT64_MAX;
+    simple_mtx_lock(&radv_ps5_zombie_lock);
+    unsigned count = util_dynarray_num_elements(&radv_ps5_zombies, struct radv_ps5_zombie);
+    for (unsigned i = 0; i < count;) {
+@@ -58,6 +58,34 @@ radv_ps5_zombies_reap(struct radv_ps5_winsys *ws)
+    simple_mtx_unlock(&radv_ps5_zombie_lock);
+ }
+ 
++static void
++radv_ps5_zombies_reap(struct radv_ps5_winsys *ws)
++{
++   radv_ps5_zombies_reap_queue(ws ? ws->queue : NULL);
++}
++
++static bool
++radv_ps5_zombies_drain_all(struct radv_ps5_winsys *ws)
++{
++   uint64_t max_seq = 0;
++   bool any = false;
++   simple_mtx_lock(&radv_ps5_zombie_lock);
++   unsigned count = util_dynarray_num_elements(&radv_ps5_zombies, struct radv_ps5_zombie);
++   for (unsigned i = 0; i < count; i++) {
++      const struct radv_ps5_zombie *z = util_dynarray_element(&radv_ps5_zombies, struct radv_ps5_zombie, i);
++      if (!any || z->seq > max_seq)
++         max_seq = z->seq;
++      any = true;
++   }
++   simple_mtx_unlock(&radv_ps5_zombie_lock);
++   if (!any)
++      return false;
++   if (ws && ws->queue)
++      (void)radv_ps5_queue_wait_seq(ws->queue, max_seq, OS_TIMEOUT_INFINITE);
++   radv_ps5_zombies_reap(ws);
++   return true;
++}
++
+ /* A buffer is one direct-memory allocation, mapped for the CPU and the GPU at
+  * the same address for as long as it lives, so it is always resident, its GPU
+  * address is its CPU address, and mapping it is a view of it (PS5_Vulkan B3). A
+@@ -109,11 +137,17 @@ radv_ps5_buffer_create(struct radeon_winsys *rws, uint64_t size, unsigned alignm
+    const bool window32 = flags & RADEON_FLAG_32BIT;
+    const bool replayable = (flags & RADEON_FLAG_REPLAYABLE) || replay_address;
+ 
++   radv_ps5_zombies_reap(ws);
+    struct radv_ps5_bo *const bo = calloc(1, sizeof(*bo));
+    if (!bo)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+-   if (replayable ? !radv_ps5_memory_alloc_replayable(size, alignment, window32, replay_address, &bo->memory)
+-                  : !radv_ps5_memory_alloc(size, alignment, window32, &bo->memory)) {
++   bool ok = replayable ? radv_ps5_memory_alloc_replayable(size, alignment, window32, replay_address, &bo->memory)
++                        : radv_ps5_memory_alloc(size, alignment, window32, &bo->memory);
++   if (!ok && radv_ps5_zombies_drain_all(ws)) {
++      ok = replayable ? radv_ps5_memory_alloc_replayable(size, alignment, window32, replay_address, &bo->memory)
++                      : radv_ps5_memory_alloc(size, alignment, window32, &bo->memory);
++   }
++   if (!ok) {
+       free(bo);
+       return replay_address ? VK_ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+diff --git a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
+index 67b304f..a2bbbd5 100644
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c
+@@ -275,15 +275,89 @@ radv_ps5_memory_pool_bytes(void)
+    return bytes > 0 ? (uint64_t)bytes : 0;
+ }
+ 
++/* Small and 32-bit-window BOs (shaders, pipelines, rings, descriptors, small
++ * scratch) are placed top-down at the high end of physical direct memory so
++ * they never bisect the multi-GiB contiguous arena freed when large workloads
++ * (e.g. LLM weights / KV caches) unload. */
++#define RADV_PS5_SMALL_TOP_DOWN_BYTES (UINT64_C(16) << 20)
++
++static uint64_t
++radv_ps5_sum_available_range(int64_t lo, int64_t hi, unsigned *holes_left)
++{
++   if (hi - lo < (int64_t)RADV_PS5_PAGE_BYTES || *holes_left == 0)
++      return 0;
++   int64_t phys = -1;
++   size_t avail = 0;
++   if (sceKernelAvailableDirectMemorySize(lo, hi, RADV_PS5_PAGE_BYTES, &phys, &avail) != 0 ||
++       avail < RADV_PS5_PAGE_BYTES || phys < lo)
++      return 0;
++   int64_t hole_end = phys + (int64_t)avail;
++   if (hole_end > hi)
++      hole_end = hi;
++   (*holes_left)--;
++   uint64_t total = (uint64_t)(hole_end - phys);
++   if (phys - lo >= (int64_t)RADV_PS5_PAGE_BYTES && *holes_left > 0)
++      total += radv_ps5_sum_available_range(lo, phys, holes_left);
++   if (hi - hole_end >= (int64_t)RADV_PS5_PAGE_BYTES && *holes_left > 0)
++      total += radv_ps5_sum_available_range(hole_end, hi, holes_left);
++   return total;
++}
++
+ uint64_t
+ radv_ps5_memory_available_bytes(void)
+ {
+    const int64_t pool = sceKernelGetDirectMemorySize();
+-   int64_t start = -1;
+-   size_t available = 0;
+-   if (pool <= 0 || sceKernelAvailableDirectMemorySize(0, pool, RADV_PS5_PAGE_BYTES, &start, &available) != 0)
++   if (pool <= 0)
+       return 0;
+-   return available;
++   unsigned holes_left = 64;
++   return radv_ps5_sum_available_range(0, pool, &holes_left);
++}
++
++static bool
++radv_ps5_find_top_hole(int64_t lo, int64_t hi, uint64_t bytes, uint64_t alignment, unsigned depth, int64_t *out_target)
++{
++   if (depth >= 16 || hi - lo < (int64_t)bytes)
++      return false;
++   int64_t phys = -1;
++   size_t avail = 0;
++   if (sceKernelAvailableDirectMemorySize(lo, hi, alignment, &phys, &avail) != 0 || avail < bytes || phys < lo)
++      return false;
++   int64_t hole_end = phys + (int64_t)avail;
++   if (hole_end > hi)
++      hole_end = hi;
++   if (hi - hole_end >= (int64_t)bytes &&
++       radv_ps5_find_top_hole(hole_end, hi, bytes, alignment, depth + 1, out_target))
++      return true;
++   const int64_t aligned_end = hole_end & ~(int64_t)(RADV_PS5_PAGE_BYTES - 1);
++   if (aligned_end >= (int64_t)bytes) {
++      const int64_t target = (aligned_end - (int64_t)bytes) & ~(int64_t)(alignment - 1);
++      if (target >= phys && target + (int64_t)bytes <= hi) {
++         *out_target = target;
++         return true;
++      }
++   }
++   if (phys - lo >= (int64_t)bytes)
++      return radv_ps5_find_top_hole(lo, phys, bytes, alignment, depth + 1, out_target);
++   return false;
++}
++
++static bool
++radv_ps5_alloc_direct(uint64_t bytes, uint64_t alignment, bool top_down, int64_t *physical)
++{
++   const int64_t pool = sceKernelGetDirectMemorySize();
++   if (pool <= 0)
++      return false;
++   if (top_down) {
++      for (unsigned attempt = 0; attempt < 4; attempt++) {
++         int64_t target = -1;
++         if (!radv_ps5_find_top_hole(0, pool, bytes, alignment, 0, &target))
++            break;
++         if (sceKernelAllocateDirectMemory(target, target + (int64_t)bytes, bytes, alignment,
++                                           RADV_PS5_DIRECT_TYPE, physical) == 0)
++            return true;
++      }
++   }
++   return sceKernelAllocateDirectMemory(0, pool, bytes, alignment, RADV_PS5_DIRECT_TYPE, physical) == 0;
+ }
+ 
+ bool
+@@ -297,8 +371,8 @@ radv_ps5_memory_alloc(uint64_t bytes, uint64_t alignment, bool window32, struct
+    alignment = util_next_power_of_two64(alignment);
+ 
+    int64_t physical = -1;
+-   if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, alignment,
+-                                     RADV_PS5_DIRECT_TYPE, &physical) != 0)
++   const bool top_down = window32 || bytes < RADV_PS5_SMALL_TOP_DOWN_BYTES;
++   if (!radv_ps5_alloc_direct(bytes, alignment, top_down, &physical))
+       return false;
+ 
+    /* A window buffer goes where the kernel puts a mapping it is given no
+@@ -381,8 +455,7 @@ radv_ps5_memory_alloc_window_replay(uint64_t bytes, uint64_t alignment, uint64_t
+    const uint64_t span = (uint64_t)granules * RADV_PS5_LARGE_BYTES;
+    uint8_t *const at = (uint8_t *)(uintptr_t)(RADV_PS5_WINDOW_REPLAY_BASE + (uint64_t)granule * RADV_PS5_LARGE_BYTES);
+    int64_t physical = -1;
+-   if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), span, RADV_PS5_LARGE_BYTES,
+-                                     RADV_PS5_DIRECT_TYPE, &physical) != 0) {
++   if (!radv_ps5_alloc_direct(span, RADV_PS5_LARGE_BYTES, true, &physical)) {
+       radv_ps5_granules_give(&radv_ps5_window_replay, granule, granules);
+       return false;
+    }
+@@ -411,8 +484,7 @@ radv_ps5_memory_replay_window(uint64_t bytes, uint64_t alignment, uint64_t repla
+    if (replay_va % alignment || !radv_ps5_window_contains(replay_va, bytes))
+       return false;
+    int64_t physical = -1;
+-   if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, alignment, RADV_PS5_DIRECT_TYPE,
+-                                     &physical) != 0)
++   if (!radv_ps5_alloc_direct(bytes, alignment, true, &physical))
+       return false;
+    void *const hint = (void *)(uintptr_t)replay_va;
+    void *address = hint;
+@@ -454,8 +526,7 @@ radv_ps5_memory_alloc_replayable(uint64_t bytes, uint64_t alignment, bool window
+    }
+ 
+    int64_t physical = -1;
+-   if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), bytes, alignment, RADV_PS5_DIRECT_TYPE,
+-                                     &physical) != 0) {
++   if (!radv_ps5_alloc_direct(bytes, alignment, bytes < RADV_PS5_SMALL_TOP_DOWN_BYTES, &physical)) {
+       radv_ps5_granules_give(&radv_ps5_region, granule, granules);
+       return false;
+    }
+@@ -498,8 +569,7 @@ radv_ps5_zero_block(void)
+    simple_mtx_lock(&radv_ps5_zero_lock);
+    if (radv_ps5_zero_physical < 0) {
+       int64_t physical = -1;
+-      if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), RADV_PS5_LARGE_BYTES,
+-                                        RADV_PS5_LARGE_BYTES, RADV_PS5_DIRECT_TYPE, &physical) == 0) {
++      if (radv_ps5_alloc_direct(RADV_PS5_LARGE_BYTES, RADV_PS5_LARGE_BYTES, true, &physical)) {
+          void *cpu = NULL;
+          if (sceKernelMapDirectMemory(&cpu, RADV_PS5_LARGE_BYTES, RADV_PS5_PROTECTION, 0, physical,
+                                       RADV_PS5_LARGE_BYTES) == 0) {
+diff --git a/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c b/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c
+index 27f613f..6b64cff 100644
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c
+@@ -426,6 +426,7 @@ radv_ps5_describe_gpu(struct radeon_info *info, bool compiler_compat_mode)
+ void
+ radv_ps5_winsys_heap_usage(uint64_t *pool_bytes, uint64_t *available_bytes, uint64_t *driver_bytes)
+ {
++   radv_ps5_zombies_reap_queue(radv_ps5_queue_get());
+    *pool_bytes = radv_ps5_memory_pool_bytes();
+    *available_bytes = radv_ps5_memory_available_bytes();
+    *driver_bytes = p_atomic_read(&radv_ps5_allocated_bytes);
+diff --git a/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.h b/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.h
+index fa7ecd2..a13f542 100644
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.h
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.h
+@@ -181,6 +181,7 @@ VkResult radv_ps5_sync_copy_payloads(struct vk_device *device, uint32_t wait_cou
+ /* Direct memory held by every winsys in the process. */
+ extern uint64_t radv_ps5_allocated_bytes;
+ 
++void radv_ps5_zombies_reap_queue(struct radv_ps5_queue *queue);
+ void radv_ps5_bo_init_functions(struct radv_ps5_winsys *ws);
+ void radv_ps5_cs_init_functions(struct radv_ps5_winsys *ws);
+ 
