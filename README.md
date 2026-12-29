@@ -140,24 +140,117 @@ PS5Mesh/
 
 ---
 
-## Reproducing the 100-Swap Benchmark
+## Installing & Running on Your Own PS5
 
-1. **Apply the patches** to your local checkouts of `PS5_Mesa`, `PS5_PayloadSDK` (or drop `02-*.patch` into `PS5LM/patches/sdk/`), and `llama.cpp` (`b13792` or newer).
-2. **Enable BBR on your Linux host** (recommended for Wi-Fi PS5 streaming):
+Everything here runs in an **isolated title slot (`PPSA99590`)** so it will not overwrite or conflict with existing `PS5LM` (`PPSA99575`), `PS5LM Plus` (`PPSA99581`), or `PS5SD` (`PPSA99576`) installations.
+
+### Prerequisites
+- **PlayStation 5** on jailbreakable firmware (`7.00`–`14.23`; tested on FW `14.23`) with:
+  - `ftpsrv` running on port `2121`
+  - `elfldr` running on port `9021` (optional — for hands-free remote launches)
+  - A homebrew launcher / mounter (e.g., ShadowMount Plus / Itemzflow)
+- **Linux host** (x86_64) with `podman` or `docker`, `git`, `cargo` (for the Rust benchmark harness), and `llama.cpp` (`b13792` or newer) built with `-DGGML_RPC=ON`.
+
+### Step 1 — Clone Dependencies & Apply Patches
+
+```bash
+# 1. Clone PS5LM (brings in PS5_Vulkan, PS5_Mesa, PS5_PayloadSDK build setup) and llama.cpp
+git clone https://github.com/cobanov/PS5LM.git /path/to/PS5LM
+git clone https://github.com/ggml-org/llama.cpp.git /path/to/llama.cpp
+git -C /path/to/llama.cpp checkout b13792   # or newer RPC v12 revision
+
+# 2. Apply Patch 1 to PS5_Mesa (RADV top-down BOs, zombie reap, 2x budget fix)
+git -C /path/to/PS5LM/.deps/native-ci-src/PS5_Mesa apply \
+  /path/to/PS5Mesh/patches/01-ps5-mesa-direct-memory-reclamation.patch
+
+# 3. Install Patch 2 into PS5LM's SDK patch queue (PS5_PayloadSDK top-down stacks/heap/shm/exec)
+cp /path/to/PS5Mesh/patches/02-ps5-payload-sdk-top-down-direct-memory.patch \
+  /path/to/PS5LM/patches/sdk/0006-platform-top-down-direct-memory.patch
+
+# 4. Apply Patches 3a + 3b to llama.cpp (session backend recycle + 512 KiB PS5 TCP window)
+git -C /path/to/llama.cpp apply \
+  /path/to/PS5Mesh/patches/03a-llama-cpp-ggml-rpc-recycle-backend.patch \
+  /path/to/PS5Mesh/patches/03b-llama-cpp-ggml-rpc-ps5-tcp-window.patch
+```
+
+Rebuild `libvulkan_radeon.ps5.a` inside `PS5_Vulkan` after applying Patch 1 (an incremental `ninja` rebuild of `PS5_Mesa` takes ~5 seconds once the base RADV build exists). For **FW 14.23** remote launching, make sure `SDK50_DIR` contains `ps5-payload-dev/sdk` `master` (with `0x14230000` CRT support).
+
+### Step 2 — Build the PS5 RPC v12 Title (`PPSA99590`)
+
+```bash
+PS5LM_DIR=/path/to/PS5LM \
+LLAMA_DIR=/path/to/llama.cpp \
+V12_DIR=/path/to/PS5Mesh/title \
+SDK50_DIR=/path/to/ps5-payload-sdk \
+  bash title/build_ps5mesh.sh
+```
+
+This produces:
+- `title/build/title/PPSA99590/eboot.bin` — signed FSELF headless RPC v12.0.0 worker
+- `title/build/title/PPSA99590/sce_module/libc.prx` — clean-room runtime
+- `title/build/title/PPSA99590/sce_sys/param.json` + icons
+- `title/build/launch-PPSA99590.elf` — optional remote launcher payload for `elfldr :9021`
+
+### Step 3 — Deploy & Launch on Your PS5
+
+1. **Upload the title folder via FTP (`ftpsrv :2121`)** to `/data/homebrew/PPSA99590/`:
+   ```bash
+   PS5_IP=192.168.1.50
+   # Upload eboot.bin, sce_module/libc.prx, and sce_sys/param.json (plus icon0.png)
+   curl --ftp-create-dirs -T title/build/title/PPSA99590/eboot.bin \
+     "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/eboot.bin" --quote "SITE CHMOD 755 /data/homebrew/PPSA99590/eboot.bin"
+   curl --ftp-create-dirs -T title/build/title/PPSA99590/sce_module/libc.prx \
+     "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/sce_module/libc.prx" --quote "SITE CHMOD 755 /data/homebrew/PPSA99590/sce_module/libc.prx"
+   curl --ftp-create-dirs -T title/build/title/PPSA99590/sce_sys/param.json \
+     "ftp://$PS5_IP:2121/data/homebrew/PPSA99590/sce_sys/param.json"
+   ```
+2. **Set the listen address** in `/data/PS5LM/rpc-v12.txt` (one line, e.g. `192.168.1.50:30054`, or omit to bind `0.0.0.0:30054`):
+   ```bash
+   printf '%s:30054\n' "$PS5_IP" | curl --ftp-create-dirs -T - "ftp://$PS5_IP:2121/data/PS5LM/rpc-v12.txt"
+   ```
+3. **Mount & launch:**
+   - Mount `/data/homebrew/PPSA99590` with ShadowMount (or your homebrew mounter) and open **PS5Mesh RPC v12** from the PS5 home screen — **or** launch hands-free over the network via `elfldr`:
+     ```bash
+     nc -N "$PS5_IP" 9021 < title/build/launch-PPSA99590.elf
+     ```
+   - Watch the PS5 notification toast (`PS5Mesh RPC v12 READY: ... (12.2 GiB RADV)`) or inspect live logs over FTP:
+     ```bash
+     curl -s "ftp://$PS5_IP:2121/data/PS5LM/rpc-v12.log" | tail -n 30
+     ```
+   - To exit cleanly without killing the app: upload an empty file to `/data/PS5LM/quit-v12`.
+
+### Step 4 — Connect `llama.cpp` From Your Desktop / Multi-GPU Host
+
+1. **Enable TCP BBR + `fq` on your Linux host** (prevents Cubic Wi-Fi receive-window stalls and pushes PS5 weight streaming to `340–479 Mbps`):
    ```bash
    sudo sysctl -w net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr
    ```
-3. **Build & deploy the PS5 worker title** using `title/build_ps5mesh.sh` (for FW 14.23 launchers, ensure `ps5-payload-dev/sdk` `master` with `0x14230000` CRT support is mounted as `SDK50_DIR`).
-4. **Build and run the Rust benchmark harness:**
+2. **Run a single model 100% on the PS5:**
    ```bash
-   cd bench/ps5mesh-swap-bench
-   cargo build --release
-   PS5_HOST=192.168.1.50 \
-   LLAMA_BIN=/path/to/llama-completion \
-   MODEL_A=/path/to/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
-   MODEL_B=/path/to/SmolLM2-135M-Instruct-Q8_0.gguf \
-     ./target/release/ps5mesh-swap-bench 100 ./100-swap-results.csv
+   llama-completion --rpc 192.168.1.50:30054 -dev RPC0 -ngl 99 \
+     -m Qwen2.5-0.5B-Instruct-Q4_K_M.gguf -c 32768 -fa on -p "Water boils at"
    ```
+3. **Pool the PS5 with desktop GPUs + `DFlash-2` speculative decoding:**
+   ```bash
+   llama-server --rpc 192.168.1.50:30054,192.168.1.51:50052 \
+     -m Muse-Glimmer-1.5-30B-Q4_K_P.gguf \
+     -md dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf \
+     --spec-type draft-dflash2 --device-draft CUDA0 --gpu-layers-draft 99 --spec-draft-n-max 7 \
+     --fit off -ngl 99 --tensor-split 28,21,4 -c 32768 -ctk q8_0 -ctv q8_0 -fa on
+   ```
+   *(Tip: pass `--fit off` with an explicit `--tensor-split` so `llama.cpp` skips slow remote probe passes over Wi-Fi and places the largest weight shard on the PS5's `12.16 GiB` pool while keeping draft/compute headroom on your host CUDA GPU.)*
+
+### Step 5 — Reproduce the 100-Swap Benchmark
+
+```bash
+cd bench/ps5mesh-swap-bench
+cargo build --release
+PS5_HOST=192.168.1.50 \
+LLAMA_BIN=/path/to/llama-completion \
+MODEL_A=/path/to/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf \
+MODEL_B=/path/to/SmolLM2-135M-Instruct-Q8_0.gguf \
+  ./target/release/ps5mesh-swap-bench 100 ./100-swap-results.csv
+```
 
 ---
 
